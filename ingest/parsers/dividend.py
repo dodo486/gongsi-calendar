@@ -82,19 +82,6 @@ def parse_stock_div(t):
     eff = datetime.date.fromisoformat(rec[1]) + datetime.timedelta(days=1)
     return {"factor": 1 + float(r[1]), "effective": eff.isoformat()}
 
-YMD = r"(\d{4})\s*(?:년|\.|-)\s*(\d{1,2})\s*(?:월|\.|-)\s*(\d{1,2})\s*일?"
-
-def parse_treasury(t):
-    """자기주식 취득결정·취득신탁계약 체결·처분결정 — 배당 받는 주식 변화(delta: 취득 −, 처분 +, 보통주)와 기간 끝(end).
-    자사주는 배당을 못 받으므로 사면 줄고 팔면 는다"""
-    sold = re.search(r"처분예정주식\s*\(주\)\s*보통주식\s*([\d,]+)", t)
-    n = sold or re.search(r"취득예정주식\s*\(주\)\s*보통주식\s*([\d,]+)", t)
-    d = re.search(r"(?:처분예정기간|취득예상기간|계약기간)\s*시작일\s*" + YMD + r"\s*종료일\s*" + YMD, t)
-    if not n or not d:
-        return {}
-    k = int(n[1].replace(",", ""))
-    return {"delta": k if sold else -k, "end": f"{d[4]}-{int(d[5]):02d}-{int(d[6]):02d}"}
-
 def parse_exdiv(t):
     """거래소 배당락 안내 — 배당락 실시일(보통주), 사유(배당락·중간(분기)배당락·주식배당)"""
     m = re.search(r"실시일.*?보통주식\s*A?\d{6}\s*[\d,]+\s*(\d{4}-\d{2}-\d{2})\s*([^0-9]{1,20}?배당락|\S+)", t)
@@ -111,7 +98,6 @@ EXCERPT_WORDS = re.compile(r"배당|주주\s*환원|자기\s*주식|자사주")
 EXCERPT_PAD, EXCERPT_MAX = 250, 12000
 HIGH_DIV = re.compile(r"고배당기업\s*여부\s*(미해당|해당)")
 HD_PAYOUT = re.compile(r"직전\s*사업연도\s*\((\d{4})\)\s*배당성향\s*\(%\)\s*(-?[\d.]+)")
-HD_TOTAL = re.compile(r"직전\s*사업연도\s*\(\d{4}\)\s*이익배당금액\s*\(원\)\s*([\d,]+)")
 
 def parse_plan(t):
     """밸류업·지배구조보고서 — 배당 절차 문장(날짜용 lines), 배당·환원·자사주 문단 발췌(excerpt), 발췌의 정책 줄(policy_rows), 새 양식 고배당기업 표(정책 줄 high_div)"""
@@ -137,12 +123,11 @@ def plan_rows(excerpt):
     """계획서 발췌 → 정책 줄 + 고배당기업 표 줄. 발췌에서 읽어 파서를 고치면 원문을 다시 받지 않고 저장본으로 다시 읽는다.
     정정 공시는 정정 전 표가 앞에, 정정 후가 뒤에 와서 고배당 표는 마지막 것(pick 과 같은 규칙)"""
     last = lambda rx: (list(rx.finditer(excerpt)) or [None])[-1 if "정정" in excerpt else 0]
-    hd, hp, ht = last(HIGH_DIV), last(HD_PAYOUT), last(HD_TOTAL)
+    hd, hp = last(HIGH_DIV), last(HD_PAYOUT)
     rows = policy_rows(excerpt)
     if hd:
         fy = int(hp[1]) + 1 if hp else None
-        rows.append({"kind": "high_div", "slot": "연간", "on": hd[1] == "해당", "fy": [fy, fy],
-                     "prev_payout": float(hp[2]) if hp else None, "prev_total": int(ht[1].replace(",", "")) if ht else None, "text": hd[0]})
+        rows.append({"kind": "high_div", "slot": "연간", "on": hd[1] == "해당", "fy": [fy, fy], "text": hd[0]})
     return rows
 
 YM = r"(\d{4}\s*(?:\.|년)\s*\d{1,2}\s*월?|-)"

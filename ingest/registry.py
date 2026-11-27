@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 from core import universe
 from ingest.parsers import dividend as dv, earn_sched as es, capital as cap, corporate as co, kind as kd
-from ingest.feeds import acc_mt, naver_cons, dart_alot, dart_shares, dart_xbrl, kind_highdiv, index_pdf
+from ingest.feeds import acc_mt, naver_cons, kind_highdiv, kind_dividend, index_pdf, naver_fin, kind_treasury
 from ingest import coverage
 
 
@@ -48,7 +48,6 @@ DOCS = [
     Doc("return_plan", ("I",), 800, _own("수시공시의무관련사항"), dv.parse_return, 8),
     Doc("stock_div", ("I",), 800, _own("주식배당결정"), dv.parse_stock_div),
     Doc("exdiv", ("I",), 800, lambda c, r: _own("배당락", "권배락")(c), dv.parse_exdiv),
-    Doc("treasury", ("B",), 365, lambda c, r: _own("자기주식취득결정", "자기주식취득신탁계약체결결정", "자기주식처분결정")(c), dv.parse_treasury),
     Doc("earn_notice", ("I",), 45, _has("결산실적공시예고"), es.parse_sched),
     Doc("ir", ("I",), 14, _has("기업설명회"), es.parse_ir),
     Doc("cap_mixed", ("B",), 365, _has("유무상증자결정"), lambda t: cap.parse_cap(t, "유무상증자결정"), stocks=universe.watch),
@@ -70,10 +69,10 @@ FEEDS = [
     Feed("index_pdf", "pass", _index_pdf),       # 배당 대상 종목을 정하므로 맨 앞
     Feed("acc_mt", "pass", acc_mt.run),
     Feed("consensus", "day", naver_cons.run),
-    Feed("alot", "day", dart_alot.run),
-    Feed("shares", "day", dart_shares.run),
-    Feed("xbrl", "day", dart_xbrl.run),
+    Feed("naver_fin", "day", naver_fin.run),
+    Feed("kind_treasury", "day", kind_treasury.run),
     Feed("kind_highdiv", "day", kind_highdiv.run),
+    Feed("kind_dividend", "day", kind_dividend.run),
     Feed("doc_coverage", "pass", lambda: coverage.run(DOCS), after_docs=True),   # 빠뜨린 공시·못 읽은 숫자·정답 묶음 — 공시를 다 받은 뒤
 ]
 

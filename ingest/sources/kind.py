@@ -12,7 +12,7 @@ BACKOFF = (5, 20)          # 429 를 받으면 쉬었다 다시
 _OPENER = None
 _pace = {"lock": threading.Lock(), "at": 0.0}
 
-def get(url, data=None, ref="https://kind.krx.co.kr/", ajax=False):
+def get(url, data=None, ref="https://kind.krx.co.kr/", ajax=False, timeout=20):
     """쿠키 유지 세션으로 GET(data 있으면 POST) → 디코드한 본문. 문서서버는 euc-kr 이 섞여 있어 utf-8 실패 시 euc-kr."""
     global _OPENER
     if _OPENER is None:
@@ -29,7 +29,7 @@ def get(url, data=None, ref="https://kind.krx.co.kr/", ajax=False):
             time.sleep(max(0.0, _pace["at"] + GAP - time.time()))
             _pace["at"] = time.time()
         try:
-            b = _OPENER.open(urllib.request.Request(url, data=data, headers=hdr), timeout=20).read()
+            b = _OPENER.open(urllib.request.Request(url, data=data, headers=hdr), timeout=timeout).read()
             break
         except urllib.error.HTTPError as ex:
             if ex.code != 429 or wait is None:

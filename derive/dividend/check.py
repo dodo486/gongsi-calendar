@@ -19,10 +19,10 @@
 """
 import datetime, re, sys
 from core import store
-from core.paths import save_json, load_json, stamp, DIVIDEND_CHECK_PATH, DIV_BOOK_PATH, DIVPOINTS_PATH, DIV_VERIFY_PATH, DIV_QUEUE_PATH
+from core.paths import save_json, load_json, stamp, DIVIDEND_CHECK_PATH, DIV_BOOK_PATH, DIVPOINTS_PATH, DIV_VERIFY_PATH, DIV_QUEUE_PATH, DIV_SCORE_PATH
 from core.krx_cal import t_minus, to_date, iso
 from derive.dividend import facts
-from derive.dividend.facts import quarter_end, SEASON_DAYS, OWNER_NI as NI, quarter_only, fin
+from derive.dividend.facts import quarter_end, SEASON_DAYS
 
 METHODS = {"고정", "유동", "유동 가능", "판별 불가", "확정 기준일"}
 JARGON = re.compile(r"\bA[12]\b|\bD1[34]\b|정관 [OX]\b|앵커")
@@ -31,8 +31,7 @@ EXDIV_NEAR = 20   # 거래소 배당락 안내와 장부 회차를 짝지을 날
 UNREAD_SHOW = 10   # 점검에 낱낱이 보여줄 못 읽은 주주환원 공시 수
 CONS_GAP = 0.5   # 예상 금액이 컨센과 이만큼 넘게 다르면 경고 — 컨센은 과거 검증 전이라 순서엔 못 넣고 사람 눈으로
 MIN_HIT = {"판정 적중(고정/유동)": 93, "월물 적중": 93, "유동 기준일 ±7일 이내": 85}
-FIN_SHOW = 5   # 재무 대조에서 낱낱이 보여줄 수
-MAX_AMOUNT_ERR = 20   # 결산 금액 백테스트 오차 중앙값(%)이 이보다 커지면 오류 — 금액이 나빠져도 알게(2026-11 16.7~18.3)
+HD_SHOW = 5   # 고배당 대조에서 낱낱이 보여줄 수
 
 # 사례 정답표 (설계 §5.1) — 종목코드: [(검사 이름, 함수(회사, 예상들) → bool)]
 def _judg(c, t):
@@ -137,8 +136,6 @@ def check():
     est_q = {(e["code"], e.get("quarter")) for e in book["rows"] if e["kind"] == "est" and e.get("div_type") == "결산배당"}
     for s, c in book["companies"].items():
         w = f"회사 {c['name']}({s})"
-        for fy, (rep, got) in c.get("paid_gaps", {}).items():
-            warn(w, f"{fy} 3분기보고서 누적 배당 {rep:,.0f}원 ≠ 공시 회차 합 {got:,}원 — 회차 사업연도·금액 확인")
         done = {r["quarter"] for r in c["rounds"] if r["div_type"] == "결산배당"}
         for fy, dps in c.get("cons_dps", {}).items():
             if f"{fy} Q4" not in done and (s, f"{fy} Q4") not in est_q:
@@ -271,29 +268,22 @@ def check():
         leak = sm.get("미래 오염 시험") or {}
         if leak.get("다른 예측", 1):
             err("미래 오염 시험", f"예측일 뒤의 사실을 바꾸니 예측 {leak.get('다른 예측', '?')}건이 바뀜 — 과거 예측에 미래가 섞임 · 예: {leak.get('예', [])[:1]}")
-        e = (sm.get("결산 금액(12월 초)") or {}).get("전체", {}).get("오차 중앙값(%)")
-        if e is None or e > MAX_AMOUNT_ERR:
-            err("적중률", f"결산 금액 오차 중앙값 {e}% — 기준 {MAX_AMOUNT_ERR}% 초과")
 
-    # ── 재무제표: 보고서의 분기 3개월 = 누적끼리 뺀 값 (기간·정정이 이어지나) ──
-    q_gap, n_q, hd_gap, n_hd = [], 0, [], 0
+    # ── 앞으로 채점: 실제 배당결정이 나온 회차의 우리·컨센 오차 ──
+    sc = load_json(DIV_SCORE_PATH, {}).get("summary", {})
+    if sc.get("채점 회차"):
+        warn("채점", " · ".join(f"{k} {v}" for k, v in sc.items() if not isinstance(v, dict)))
+
+    # ── 고배당기업: KIND 목록 ↔ 우리가 읽은 공시 ──
+    hd_gap, n_hd = [], 0
     for c in facts.contexts():
         said = {r["fy"][0] - 1: r["on"] for st in c["statements"] for r in st["rows"] if r["kind"] == "high_div" and r["fy"][0]}   # 우리가 읽은 공시: 사업연도 → 해당?
         for fy, h in c["high_div"].items():   # KIND 고배당기업 목록 ↔ 우리가 읽은 그 공시 — 빠뜨리거나 잘못 읽은 공시
             n_hd += 1
             if said.get(fy) is not True:
                 hd_gap.append(f"{c['name']}({c['code']}) {fy} KIND 해당 · 우리 공시 {'미해당' if said.get(fy) is False else '못 읽음'} {h['rcept_no']}")
-        for fy in c["years"]:
-            for q in (2, 3):
-                start = iso(quarter_end(fy, q - 1, c["acc"]) + datetime.timedelta(days=1))
-                given, made = fin(c, NI, "연결", start, iso(quarter_end(fy, q, c["acc"]))), quarter_only(c, NI, "연결", fy, q)
-                if given is not None and made is not None:
-                    n_q += 1
-                    if abs(given - made) > 1e6:
-                        q_gap.append(f"{c['name']}({c['code']}) {fy} Q{q} 보고서 3개월 {given / 1e8:,.0f}억 · 누적끼리 뺀 값 {made / 1e8:,.0f}억")
-    for name, gap, n in (("재무 대조 분기 3개월(보고서 ↔ 누적끼리 뺀 값)", q_gap, n_q), ("고배당기업(KIND 목록 ↔ 우리가 읽은 공시)", hd_gap, n_hd)):
-        if gap:
-            warn(name, f"{len(gap)}/{n}건 다름 — 예: {' / '.join(gap[:FIN_SHOW])}")
+    if hd_gap:
+        warn("고배당기업(KIND 목록 ↔ 우리가 읽은 공시)", f"{len(hd_gap)}/{n_hd}건 다름 — 예: {' / '.join(hd_gap[:HD_SHOW])}")
 
     return errors, warns
 

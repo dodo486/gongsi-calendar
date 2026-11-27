@@ -11,7 +11,7 @@ import datetime
 from core import store
 from core.paths import save_json, load_json, stamp, DIV_BOOK_PATH, DIV_SOURCES_PATH, EXPIRIES_PATH, DART_VIEW
 from core.krx_cal import iso, ymd, days_ago, t_minus
-from derive.dividend.facts import quarter_owner, pattern, paid_gap, cons_of, policy_text
+from derive.dividend.facts import quarter_owner, pattern, cons_of, policy_text
 from derive.dividend.inputs import contexts, view, for_date
 from derive.dividend import predict
 from derive.dividend.date import GRADES, TAGS, END_WORD, FLOAT_FROM, judge, ladder, grade_out
@@ -61,8 +61,7 @@ def company_out(ctx, missed, today):
                      for a in ctx["agms"]][-4:],
             "statements": [{**x, "date": iso(x["date"]), "read": policy_text(x["rows"])} for x in ctx["statements"] if x["date"] >= today - datetime.timedelta(days=365)],
             "policies": [{**p, "date": iso(p["date"]), "said": [[iso(d), no] for d, no in p["said"]]} for p in ctx["policies"] if p["fy"][1] >= today.year - 1],
-            "reports": {fy: {k: d[k] for k in ("dps", "q3_dps") if k in d} for fy, d in ctx["years"].items() if fy >= today.year - 1},
-            "paid_gaps": {fy: list(g) for fy in (today.year - 1, today.year) if (g := paid_gap(ctx, fy))},   # 3분기보고서 누적 ≠ 배당결정 회차 합
+            "reports": {fy: {"dps": d["dps"]} for fy, d in ctx["years"].items() if fy >= today.year - 1},
             "cons_dps": {fy: c["dps"] for fy in (today.year, today.year + 1) if (c := cons_of(ctx, fy, "dps"))},
             "exdivs": [{**x, "date": iso(x["date"])} for x in ctx["exdivs"]][-6:],
             "suggested": [{**s, "text": policy_text([s["value"]])} for s in ctx["suggested"]],
