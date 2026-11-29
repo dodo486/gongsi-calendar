@@ -249,12 +249,12 @@ def contexts():
     cons, nfin, tr = store.load("consensus"), store.load("naver_fin"), store.load("kind_treasury")
     trades, moves, buybacks = {}, {}, {}
     for x in tr.get("trd", {}).values():
-        trades.setdefault(x["code"], []).append((to_date(x["date"]), x["how"], x["qty"]))
+        trades.setdefault((x["code"], x["name"]), []).append((to_date(x["date"]), x["how"], x["qty"]))
     for d in tr.get("decl", {}).values():   # 자사주 신고마다: 체결된 만큼은 체결일에, 날짜 모르는 체결과 아직 남은 신고 수량은 기간 끝에 (취득 −, 처분 +)
         sign, start, end, known = (1 if d["how"].endswith("처분") else -1), to_date(d["start"]), to_date(d["end"]), to_date(d["date"])
         if d["code"] not in stocks or not start or not end:
             continue
-        dated = [(day, q) for day, how, q in trades.get(d["code"], []) if how == d["how"] and start <= day <= end]
+        dated = [(day, q) for day, how, q in trades.get((d["code"], d["name"]), []) if how == d["how"] and start <= day <= end]
         rest = d["done"] - sum(q for _, q in dated) + (d["qty"] - d["done"] if end > datetime.date.today() else 0)
         moves.setdefault(d["code"], []).extend([{"date": day, "known": day, "delta": sign * q} for day, q in dated]
                                                + ([{"date": end, "known": known, "delta": sign * rest}] if rest > 0 else []))

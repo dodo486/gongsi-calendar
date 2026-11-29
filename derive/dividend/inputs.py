@@ -57,6 +57,16 @@ def contexts():
             fix = next((d["value"] for d in reads if "value" in d), None) if check == "판독자 다름" else None
             rows.append({**p, "check": check, **({"fix": fix} if fix else {})})
         c["policies"] = sorted(rows, key=lambda p: (p["date"], p["src"]))
+    names = sorted(out, key=lambda c: -len(c["name"]))
+    for c in out:   # 자회사 배당수입에 비율을 곱한 총환원("수취할 배당수입 6.2조 … 배당수입의 60%") — 원문에 이름이 나온 수집대상 회사가 자회사
+        c["subs"] = {}
+        for p in c["policies"]:
+            body = next((st["text"] for st in c["statements"] if st["rcept_no"] == p["src"]), "") if p["kind"] == "budget" and "배당수입" in (p.get("text") or "") else ""
+            sub = next((s for s in names if s is not c and s["name"] in body), None)
+            if sub:
+                p["sub"] = sub["code"]
+                c["subs"][sub["code"]] = {"name": sub["name"], "rounds": [{"decided": r["decided"], "fy": r["fy"], "total": r["total"]} for r in sub["rounds"] if r["decided"] and r["total"]],
+                                          "cash": [{"fy": q["fy"], "lo": q["lo"], "said": q["said"]} for q in sub["policies"] if q["kind"] == "cash" and q["slot"] == "연간" and q["lo"]]}
         have = {p["sig"] for p in rows} | set(man)
         c["suggested"] = list({sig: ds[0] for sig, ds in bot.items() if sig not in have and all(d["verdict"] == "빠짐" for d in ds)}.values())   # 판독자만 읽은 사실
         c["human_sigs"] = set(man)
@@ -83,6 +93,7 @@ def view(ctx, cut):
     v["policies"] = [{**p, "date": s[-1][0], "src": s[-1][1]} for p in ctx["policies"] if (s := [x for x in p["said"] if x[0] < cut])]   # 그때까지 마지막으로 말한 공시가 대표
     v["share_counts"] = {d: x for d, x in ctx["share_counts"].items() if x["dt"] < cut}
     v["years"] = {fy: d for fy, d in ctx["years"].items() if ctx["years_known"][fy] < cut}
+    v["subs"] = {k: {**s, "rounds": [r for r in s["rounds"] if r["decided"] < cut], "cash": [q for q in s["cash"] if q["said"][0][0] < cut]} for k, s in ctx["subs"].items()}
     return v
 
 def samples(ctxs):
@@ -127,7 +138,7 @@ def evidence(ctx, fy):
 def cash_share(ctx, fy):
     """총주주환원(배당 + 자사주) 중 현금배당 비율 → (비율, 근거). 한 공시 안에서 그해 현금·자사주(또는 총환원·자사주) 금액을 나눠 밝혔으면
     그 비율(가장 최근 공시, 자사주는 처음 나온 금액 — 뒤 금액은 그 안의 나눔일 수 있음), 아니면 최근 CASH_SHARE_YEARS 사업연도(KIND 자사주 수집 뒤)
-    KIND 총배당금액 ÷ (총배당금액 + 자사주 취득 금액 — KIND 신고 금액 × 체결률). 모르면 (None, "")"""
+    KIND 총배당금액 ÷ (총배당금액 + 자사주 취득 금액 — KIND 신고 금액 × 체결률). → (비율, 근거, 그 비율을 밝힌 공시 접수번호 — 과거 비율이면 ""), 모르면 (None, "", "")"""
     by_src = {}
     for p in ctx["policies"]:
         if p["fy"][0] <= fy <= p["fy"][1] and p["kind"] in ("cash", "budget", "buyback") and p["slot"] == "연간" and p["lo"]:
@@ -135,13 +146,13 @@ def cash_share(ctx, fy):
     for g in sorted(by_src.values(), key=lambda g: max(p["date"] for p in g.values()), reverse=True):
         bb = g.get("buyback")
         if bb and g.get("cash"):
-            return g["cash"]["lo"] / (g["cash"]["lo"] + bb["lo"]), f"{iso(bb['date'])} 회사가 밝힌 {fy} 현금 {g['cash']['lo'] / 1e8:,.0f}억·자사주 {bb['lo'] / 1e8:,.0f}억"
+            return g["cash"]["lo"] / (g["cash"]["lo"] + bb["lo"]), f"{iso(bb['date'])} 회사가 밝힌 {fy} 현금 {g['cash']['lo'] / 1e8:,.0f}억·자사주 {bb['lo'] / 1e8:,.0f}억", bb["src"]
         if bb and g.get("budget") and g["budget"]["lo"] > bb["lo"]:
             b = g["budget"]["lo"]
-            return (b - bb["lo"]) / b, f"{iso(bb['date'])} 회사가 밝힌 총환원 {b / 1e8:,.0f}억 중 자사주 {bb['lo'] / 1e8:,.0f}억"
+            return (b - bb["lo"]) / b, f"{iso(bb['date'])} 회사가 밝힌 총환원 {b / 1e8:,.0f}억 중 자사주 {bb['lo'] / 1e8:,.0f}억", bb["src"]
     ys = [y for y in range(max(fy - CASH_SHARE_YEARS, TREASURY_FROM), fy) if ctx["years"].get(y, {}).get("total")]
     div, bb = sum(ctx["years"][y]["total"] for y in ys), sum(x["amount"] for x in ctx["buybacks"] if x["year"] in ys)
-    return (div / (div + bb), f"최근 {len(ys)}년 KIND 총배당 {div / 1e8:,.0f}억·자사주 취득 {bb / 1e8:,.0f}억") if div else (None, "")
+    return (div / (div + bb), f"최근 {len(ys)}년 KIND 총배당 {div / 1e8:,.0f}억·자사주 취득 {bb / 1e8:,.0f}억", "") if div else (None, "", "")
 
 def run_dps(ctx, fy):
     """직전 사업연도부터 거슬러 끊김 없이 이어진 연간 DPS (오래된 것부터)"""
@@ -210,7 +221,14 @@ def for_amount(ctx, fy, q, rec, today):
     hd = high_div(ctx, fy - 1)   # 작년 실적으로 고배당기업 — 올해 결산을 정할 때 유지하려는 회사
     plans = [st for st in ctx["statements"] if "기업가치제고" in st["title"]]
     pol = policy(ctx, fy)
-    share, share_txt = cash_share(ctx, fy)
+    share, share_txt, share_src = cash_share(ctx, fy)
+    now = {}
+    for k, r in pol.items():   # 자회사 배당수입 연동 총환원 — 수입 중 올해(사업연도 안에 자회사가 정한 배당) 들어온 몫 = 자회사 올해 정한 배당 총액 ÷ 자회사가 밝힌 올해 현금배당 총액
+        s = ctx["subs"].get(r.get("sub"))
+        aim = s and max((q for q in s["cash"] if q["fy"] == [fy, fy]), key=lambda q: q["said"][-1][0], default=None)
+        if aim:
+            got = sum(x["total"] for x in s["rounds"] if x["fy"] == fy and x["decided"].year == fy)
+            now[k] = {"now": min(got / aim["lo"], 1), "now_txt": f"{s['name']} {fy}년 안에 정한 배당 {got / 1e12:,.1f}조 ÷ 밝힌 {fy} 현금 {aim['lo'] / 1e12:,.1f}조"}
     payouts = {fy - i: x for i in (3, 2, 1) if (x := nf(ctx, "연결", "Y", fy - i, 4, "현금배당성향(%)")[0]) and x > 0}   # 네이버 현금배당성향(지배 기준)
     pays = list(payouts.values())
     c_dps, c_eps = cons_of(ctx, fy, "dps"), cons_of(ctx, fy, "eps")
@@ -230,8 +248,8 @@ def for_amount(ctx, fy, q, rec, today):
          "last_final": last, "last_adj": share_factor(ctx["splits"], quarter_end(fy - 1, 4, ctx["acc"]), rec),
          "paid": p, "shares": sh, "cons_dps": c_dps, "cons_eps": c_eps,
          "cons_q": [x for x in ctx["cons"] if "quarter" in x],
-         "policy": {k: {**r, "adj": share_factor(ctx["splits"], r["date"], rec)} for k, r in pol.items()},
-         "share": share, "share_txt": share_txt, "steps": year_steps(ctx),
+         "policy": {k: {**r, "adj": share_factor(ctx["splits"], r["date"], rec), **now.get(k, {})} for k, r in pol.items()},
+         "share": share, "share_txt": share_txt, "share_src": share_src, "steps": year_steps(ctx),
          "valueup": bool(plans), "debt": debt, "asof": today,
          "high_div": hd, "ni_now": eps * sh,
          "div_last": ctx["years"].get(fy - 1, {}).get("total"), "div_base": ctx["years"].get(law.BASE_YEAR, {}).get("total"),   # 이익배당금액 — KIND 총배당금액

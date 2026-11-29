@@ -193,8 +193,12 @@ def policy_levels(x):
                             "why": f"{src(p)} {'목표 배당성향' if kind == 'payout' else '총주주환원율'} {rate:g}%{more(p)} × 주당 {base:,.0f}원({base_txt})"
                                    + ("" if kind == "payout" else f" × 현금 {share:.0%}({share_txt})")})
         elif kind == "budget" and share is not None and sh:
-            out.append({"role": "level", "value": p["lo"] * share / sh, "floor": False,
-                        "why": f"{src(p)} 총주주환원 {p['lo'] / 1e8:,.0f}억원{more(p)} × 현금 {share:.0%}({share_txt}) ÷ {sh / 1e8:,.2f}억주"})
+            now = p.get("now", 1)
+            loose = x["share_src"] != p["src"]   # 현금 비율을 이 공시가 안 밝힘(과거 비율·다른 공시) — 공격은 전부 현금
+            out.append({"role": "level", "value": p["lo"] * now * share / sh, "floor": False, "aggr": p["lo"] * (1 if loose else share) / sh,
+                        "aggr_why": f"총주주환원 {p['lo'] / 1e8:,.0f}억원" + (" 이번에" if "now" in p else "") + (" 전부 현금" if loose else f" × 현금 {share:.0%}"),
+                        "why": f"{src(p)} 총주주환원 {p['lo'] / 1e8:,.0f}억원{more(p)}" + (f" × 올해 들어온 몫 {now:.0%}({p['now_txt']})" if "now" in p else "")
+                               + f" × 현금 {share:.0%}({share_txt}) ÷ {sh / 1e8:,.2f}억주"})
     hd = x["high_div"]
     if hd and x["div_last"] and x["div_base"] and x["asof"] >= law.ENACTED and x["fy"] + 1 <= law.LAST_YEAR and sh and prev:
         need = law.need(x["div_last"], x["div_base"], x["ni_now"], x["debt"])
@@ -215,29 +219,38 @@ def stated(x, t):
     lv = policy_levels(x)
     exact = next((r for r in lv if r["role"] == "exact"), None)
     rng = next((r for r in lv if r["role"] == "range"), None)
-    cands = [r for r in lv if r["role"] == "level"]
-    if exact:
-        choice = exact
-    elif rng:
-        c = x["cons_dps"]
-        lo, hi = rng["value"]
-        want = max(cands + ([{"value": c["dps"], "why": "컨센", "floor": False}] if c else []), key=lambda r: r["value"], default={"value": lo, "why": "", "floor": True})
-        v = min(max(want["value"], lo, x["paid"]), hi)
-        choice = {"value": v, "floor": want["floor"] or v > want["value"],
-                "why": rng["why"] + (f" (범위 안 {want['why']} {want['value']:,.0f}원)" if want["why"] and want["value"] > lo else "")}
-    elif cands:
-        choice = max(cands, key=lambda r: r["value"])
-        if choice["value"] < x["prev_adj"]:
-            kept = {"value": x["prev_adj"], "raw": choice.get("raw", choice["value"]), "floor": True,
-                    "why": f"정책 최소({choice['why']})가 작년보다 낮음 → 밸류업·고배당 회사라 작년 DPS {x['prev_adj']:,.0f}원 유지"}
-            choice = kept if keeps(x) else {**choice, "kept": x["prev_adj"]}
-    else:
+
+    def choose(key):
+        """key = value(기본 해석) · aggr(공격 해석, 없으면 기본) 으로 정책 줄들에서 연간 금액 하나"""
+        cands = [{**r, "value": r.get(key, r["value"]), "why": r.get("aggr_why", r["why"]) if key in r and key != "value" else r["why"]} for r in lv if r["role"] == "level"]
+        if exact:
+            return exact
+        if rng:
+            c = x["cons_dps"]
+            lo, hi = rng["value"]
+            want = max(cands + ([{"value": c["dps"], "why": "컨센", "floor": False}] if c else []), key=lambda r: r["value"], default={"value": lo, "why": "", "floor": True})
+            v = min(max(want["value"], lo, x["paid"]), hi)
+            return {"value": v, "floor": want["floor"] or v > want["value"],
+                    "why": rng["why"] + (f" (범위 안 {want['why']} {want['value']:,.0f}원)" if want["why"] and want["value"] > lo else "")}
+        if cands:
+            choice = max(cands, key=lambda r: r["value"])
+            if choice["value"] < x["prev_adj"]:
+                kept = {"value": x["prev_adj"], "raw": choice.get("raw", choice["value"]), "floor": True,
+                        "why": f"정책 최소({choice['why']})가 작년보다 낮음 → 밸류업·고배당 회사라 작년 DPS {x['prev_adj']:,.0f}원 유지"}
+                choice = kept if keeps(x) else {**choice, "kept": x["prev_adj"]}
+            return choice
         return "금액으로 바꿀 회사 정책 없음" if not x["policy"] else "회사 정책은 있으나 금액으로 못 바꿈(조정 이익 기준·순이익·주식 수·현금 몫 없음 또는 일회성 컷)"
+    choice = choose("value")
+    if isinstance(choice, str):
+        return choice
+    bold = choose("aggr")
     e = from_annual(x, "stated", "회사 정책", choice["value"], f"{choice['why']} → 연간 {choice['value']:,.0f}원")
     other = choice.get("kept") or choice.get("raw")   # 작년 안 줄임 바닥의 반대 값(밸류업·고배당이면 안 씌운 값, 아니면 씌운 값) — 검증이 둘을 비교
     alt = from_annual(x, "stated", "", other, "") if other and other != choice["value"] else None
+    ag = from_annual(x, "stated", "", bold["value"], "") if bold["value"] > choice["value"] else None
     return ({**e, "floor": choice["floor"], "grade": "회사정함" if exact else "정책계산", "said": bool(exact or rng),
-             **({"alt": (alt["value"] if isinstance(alt, dict) else 0, "안 줄임 씌움" if "kept" in choice else "안 줄임 없이")} if alt else {})}
+             **({"alt": (alt["value"] if isinstance(alt, dict) else 0, "안 줄임 씌움" if "kept" in choice else "안 줄임 없이")} if alt else {}),
+             **({"aggr": ag["value"], "aggr_why": bold["why"]} if isinstance(ag, dict) else {})}
             if isinstance(e, dict) else e)
 
 SIGNALS = [(repeat_last, False), (consensus_left, False), (trend, False), (payout_eps, False), (no_cut, False),
@@ -277,7 +290,8 @@ def estimate(x, t, med):
     unit = next((u for u in (1000, 500, 100, 50, 10, 5) if last and last % u == 0 and last >= 2 * u), 1)
     up = lambda v: next(math.ceil(v / u) * u for u in (unit, 500, 100, 50, 10, 5, 1) if u <= unit and math.ceil(v / u) * u <= v * 1.1)   # 올림이 요건의 10% 넘게 키우면 더 작은 단위로
     fit = lambda v, floor: (rl if rl and rl < v <= rl * KEEP_PREV else up(v)) if floor else round(v / unit) * unit
-    cands = {k: {**c, "value": fit(c["value"], c.get("floor"))} for k, c in cands.items() if fit(c["value"], c.get("floor")) > 0}
+    cands = {k: {**c, "value": fit(c["value"], c.get("floor")), **({"aggr": fit(c["aggr"], c.get("floor"))} if "aggr" in c else {})}
+             for k, c in cands.items() if fit(c["value"], c.get("floor")) > 0}
     floors = []
     reg = max((r for r in x["rounds"] if t == "결산배당" and r["fy"] == fy and r["type"] != t and r["dps"] and not r["special"]), key=lambda r: r["q"], default=None)
     if reg:
@@ -287,17 +301,23 @@ def estimate(x, t, med):
         floors.append((math.ceil(mn["lo"] - x["paid"]), f"{iso(mn['date'])} 회사가 밝힌 최소 주당 {mn['lo']:,.0f}원 − 올해 이미 정한 {x['paid']:,.0f}원 아래로 안 줌"))
     for low, why in floors:
         cands = {k: c if c["value"] >= low else {**c, "value": low, "basis": c["basis"] + " → " + why} for k, c in cands.items()}
-    trust = (t == "결산배당" and "consensus_left" in cands and x["cons_n"] >= CONS_MIN and x["cons_day"] and (x["asof"] - x["cons_day"]).days <= CONS_DAYS
-             and not x["cons_news"] and not cands.get("stated", {}).get("said"))
+    sure = (t == "결산배당" and "consensus_left" in cands and x["cons_n"] >= CONS_MIN and x["cons_day"] and (x["asof"] - x["cons_day"]).days <= CONS_DAYS
+            and not x["cons_news"])
+    trust = sure and not cands.get("stated", {}).get("said")
     chosen = "consensus_left" if trust else pick({k: c["value"] for k, c in cands.items()})
     best = cands[chosen] if chosen else None
+    rest = {k: c["value"] for k, c in cands.items() if k != "stated"}
+    calm = rest["consensus_left"] if sure else rest[pick(rest)] if rest else best and best["value"]   # 보수 = 회사 정책의 해석을 빼고 고른 값
+    bold = cands.get("stated", {})
+    span = {"보수": min(calm, best["value"]), "기본": best["value"], "공격": bold["aggr"]} if best and bold.get("aggr", 0) > best["value"] else {}
     route = (f"컨센 경로 — 기관 {x['cons_n']}곳, 컨센 뒤 회사 공시 없음" if trust else
              "우리 계산 — " + ("컨센 없음" if "consensus_left" not in cands or t != "결산배당" else "회사가 올해 금액(주당·현금배당 총액)을 밝힘"
                               if cands.get("stated", {}).get("said") else f"컨센 기관 {x['cons_n']}곳" if x["cons_n"] < CONS_MIN
                               else f"컨센 뒤 회사 공시({iso(x['cons_news'])})" if x["cons_news"] else "컨센 기준일 오래됨"))
     empty = (f"작년({fy - 1}) 결산배당 안 함 — 올해 근거({x['evidence'] or '없음'})로는 금액을 못 정함" if t == "결산배당" and x["last_final"] == 0
              else "금액 이력 없음")
-    return {"per_share": str(best["value"]) if best else "", "amount_basis": f"{best['basis']} [{route}]" if best else empty, "amount_route": route,
+    return {"per_share": str(best["value"]) if best else "", "amount_route": route, "amount_range": span,
+            "amount_basis": f"{best['basis']} [{route}]" + (f" · 보수 {span['보수']:,}원 ~ 공격 {span['공격']:,}원({bold['aggr_why']})" if span else "") if best else empty,
             "amount_style": st, "amount_special": special, "amount_surprise": surprise, "amount_signals": list(cands.values()),
             "amount_cands": " · ".join(f"{c['name']} {c['value']:,}원" for c in cands.values()),
             "amount_variants": {best["alt"][1]: fit(best["alt"][0], best.get("floor"))} if best and "alt" in best else {},

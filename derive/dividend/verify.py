@@ -1,11 +1,14 @@
 # -*- coding: utf-8 -*-
-"""배당 검증 — 과거 회차마다 공시 직전 사실(view)로 같은 추정을 돌려 날짜·구분·금액(분기·중간) 적중률. 결산 금액은 과거 재현 대신 앞으로 채점(score).
-금액은 장부와 같은 고르기(amount.pick)로 신호 값에서 고른다. 설계 정본 docs/배당예측-워크플로우.md §5
+"""배당 검증 — 두 가지 성적. 과거 재현: 과거 회차마다 공시 직전 사실(view)로 같은 추정을 돌려 날짜·구분·금액(분기·중간) 적중률,
+금액은 장부와 같은 고르기(amount.pick)로 신호 값에서 고른다. 앞으로 채점: 결산 금액은 과거 컨센 이력이 없어 재현 대신 매일 장부의 예상 회차를
+store div_pred 에 쌓고(바뀐 날만), 실제 배당결정이 나온 회차마다 결정 직전 마지막 예상과 비교 — 우리 최종·컨센·신호마다 오차, 무리별 요약.
+store div_pred = {날짜: {"종목|배당종류|사업연도|분기": {per_share, pick, route, signals{신호: 원}, cons_n, high_div, policy}}}. 설계 정본 docs/배당예측-워크플로우.md §5
 
   python -m derive.dividend.verify   → data/out/div_verify.json
 """
 import json, datetime, statistics
-from core.paths import save_json, load_json, stamp, DIV_VERIFY_PATH, EXPIRIES_PATH
+from core import store
+from core.paths import save_json, load_json, stamp, DIV_VERIFY_PATH, DIV_BOOK_PATH, EXPIRIES_PATH
 from core.krx_cal import t_minus, to_date, iso
 from derive.dividend.facts import quarter_end, GROUP
 from derive.dividend.inputs import contexts, view
@@ -39,6 +42,8 @@ def spoil(ctx, cut):
     s["buybacks"] = ctx["buybacks"] + [{"year": cut.year, "known": cut, "amount": 10 ** 15}]
     s["splits"] = ctx["splits"] + [{"date": cut, "effective": cut + datetime.timedelta(days=1), "factor": 10.0}]
     s["charter_since"] = {**{g: cut for g in GROUP.values()}, **ctx["charter_since"]}
+    s["subs"] = {k: {**x, "rounds": [{**r, "total": r["total"] * BAD} if later(r["decided"]) else r for r in x["rounds"]],
+                     "cash": [{**q, "lo": q["lo"] * BAD} if all(later(d) for d, _ in q["said"]) else q for q in x["cash"]]} for k, x in ctx["subs"].items()}
     return s
 
 def leak_test(ctxs, today):
@@ -54,15 +59,55 @@ def leak_test(ctxs, today):
                 out.append({"cut": iso(cut), "code": c["code"], "name": c["name"], "원래": a, "오염": b})
     return out
 
-def amount_hits(xs):
-    """예상 금액 적중(분기·중간, 공시 직전) — 정확히 같음 · ±5% · ±20% · 오차 중앙값 (특별배당 섞인 실제 회차는 따로 셈)"""
-    if not xs:
+def hits(errs):
+    """오차(%) 목록 → 회차 · 같음 · ±5% · ±20% · 오차 중앙값"""
+    if not errs:
         return {}
-    err = [abs(x["pred_dps"] - x["actual_dps"]) / x["actual_dps"] * 100 for x in xs]
-    pct = lambda k: f"{k}/{len(xs)} ({k / len(xs) * 100:.0f}%)"
-    return {"같음": pct(sum(x["pred_dps"] == x["actual_dps"] for x in xs)), "±5%": pct(sum(e <= 5 for e in err)),
-            "±20%": pct(sum(e <= 20 for e in err)), "오차 중앙값(%)": round(statistics.median(err), 1),
-            "특별배당 섞인 회차": sum(x["actual_special"] for x in xs)}
+    pct = lambda k: f"{k}/{len(errs)} ({k / len(errs) * 100:.0f}%)"
+    return {"회차": len(errs), "같음": pct(sum(e == 0 for e in errs)), "±5%": pct(sum(e <= 5 for e in errs)), "±20%": pct(sum(e <= 20 for e in errs)),
+            "오차 중앙값(%)": round(statistics.median(errs), 1)}
+
+def forward():
+    """앞으로 채점 — 오늘 장부의 예상 회차를 기록에 더하고, 결정이 나온 회차를 결정 직전 마지막 예상과 비교 → (요약, 회차들)"""
+    book, today = load_json(DIV_BOOK_PATH, {}), datetime.date.today().isoformat()
+    log, snap = dict(store.load("div_pred")), {}
+    for r in book.get("rows", []):
+        if r["kind"] != "est" or not r.get("per_share"):
+            continue
+        inp = {x["item"]: x["value"] for x in r.get("amount_inputs", [])}
+        snap[f"{r['code']}|{r['div_type']}|{r['fy']}|{r['q']}"] = {
+            "per_share": int(r["per_share"]), "pick": r.get("amount_pick", ""), "route": r.get("amount_route", ""),
+            "signals": {**{s["signal"]: s["value"] for s in r.get("amount_signals", [])}, **{f"범위 {k}": v for k, v in r.get("amount_range", {}).items()}},
+            "cons_n": int((inp.get("컨센 기관 수") or "0곳").rstrip("곳") or 0),
+            "high_div": any(k.startswith("고배당기업") and v.startswith("해당") for k, v in inp.items()),
+            "policy": "회사 정책" in inp}
+    if snap and (not log or log[max(log)] != snap):
+        log[today] = snap
+        store.save("div_pred", log)
+    rows = []
+    for code, c in book.get("companies", {}).items():
+        for r in c.get("rounds", []):
+            if not r.get("per_share") or not r.get("decided") or not r["per_share"].isdigit():
+                continue
+            fy, q = r["quarter"].split(" Q")
+            key = f"{code}|{r['div_type']}|{fy}|{q}"
+            day = max((d for d in log if d < r["decided"] and key in log[d]), default=None)
+            if not day:
+                continue
+            p, act = log[day][key], int(r["per_share"])
+            err = lambda v: abs(v - act) / act * 100
+            rows.append({"key": key, "name": c.get("name", ""), "decided": r["decided"], "pred_day": day, "actual": act, **p,
+                         "err": err(p["per_share"]), "cons_err": err(p["signals"]["consensus_left"]) if "consensus_left" in p["signals"] else None,
+                         "sig_err": {k: err(v) for k, v in p["signals"].items()}})
+    by = lambda f: {k: hits([x["err"] for x in rows if f(x) == k]) for k in sorted({f(x) for x in rows})}
+    both = [x for x in rows if x["cons_err"] is not None]
+    mid = lambda errs: hits(errs).get("오차 중앙값(%)")
+    return ({"기록 날짜": len(log), "채점 회차": len(rows), "우리": mid([x["err"] for x in rows]),
+             "컨센 있던 회차": len(both), "그 회차 우리": mid([x["err"] for x in both]), "그 회차 컨센": mid([x["cons_err"] for x in both]),
+             "배당 종류별": by(lambda x: x["key"].split("|")[1]),
+             "컨센 기관 수별": by(lambda x: "0곳" if not x["cons_n"] else "1~2곳" if x["cons_n"] < 3 else "3곳+"),
+             "고른 경로별": by(lambda x: x["route"].split(" —")[0]), "고배당기업": by(lambda x: x["high_div"]), "회사 정책": by(lambda x: x["policy"]),
+             "신호별": {s: hits([x["sig_err"][s] for x in rows if s in x["sig_err"]]) for s in sorted({s for x in rows for s in x["sig_err"]})}}, rows)
 
 def verify():
     today = datetime.date.today()
@@ -72,6 +117,7 @@ def verify():
     exps = sorted(to_date(e["date"]) for e in load_json(EXPIRIES_PATH, {}).get("events", []) if e.get("type") == "선·옵 동시만기")
     month = lambda ex: next((x for x in exps if x >= ex), None)
     leaks = leak_test(ctxs, today)
+    ahead, ahead_rows = forward()
     rows = []
     for c in ctxs:
         for r in c["rounds"]:
@@ -121,12 +167,15 @@ def verify():
         "유동 기준일 ±7일 이내": pct(sum(1 for x in flo if x["err"] <= 7), len(flo)),
         "월물 적중": pct(sum(1 for x in rows if x.get("month_ok")), sum(1 for x in rows if "month_ok" in x)),
         "조건부 신호(정관 O · 직전 고정)": cond,
-        "금액(분기·중간, 공시 직전)": {t: amount_hits([x for x in rows if x.get("pred_dps") and x.get("actual_dps") and x["type"] == t])
-                                    for t in ("분기배당", "중간배당")},
+        "금액(분기·중간, 공시 직전)": {t: {**hits([abs(x["pred_dps"] - x["actual_dps"]) / x["actual_dps"] * 100 for x in xs]),
+                                         "특별배당 섞인 회차": sum(x["actual_special"] for x in xs)}
+                                     for t in ("분기배당", "중간배당")
+                                     for xs in [[x for x in rows if x.get("pred_dps") and x.get("actual_dps") and x["type"] == t]]},
+        "결산 금액(앞으로 채점)": ahead,
         "미래 오염 시험": {"다른 예측": len(leaks), "예": leaks[:5]},
         "한계": "정관(정기보고서 표)은 최신값 사용 — 과거 시점 값이 아님. 실적발표 예정일은 최근 수집분만 → 백테스트에서 A2 이사회형은 거의 안 쓰임",
     }
-    save_json(DIV_VERIFY_PATH, {"generated_at": stamp(), "summary": summary, "rows": rows})
+    save_json(DIV_VERIFY_PATH, {"generated_at": stamp(), "summary": summary, "rows": rows, "ahead_rows": ahead_rows})
     print(json.dumps(summary, ensure_ascii=False, indent=1))
     wrong = [x for x in judged if (x["pred"] == "고정") != x["actual_fixed"]]
     print(f"\n판정 틀린 회차 {len(wrong)}건 (앞 20):")

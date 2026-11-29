@@ -19,7 +19,7 @@
 """
 import datetime, re, sys
 from core import store
-from core.paths import save_json, load_json, stamp, DIVIDEND_CHECK_PATH, DIV_BOOK_PATH, DIVPOINTS_PATH, DIV_VERIFY_PATH, DIV_QUEUE_PATH, DIV_SCORE_PATH
+from core.paths import save_json, load_json, stamp, DIVIDEND_CHECK_PATH, DIV_BOOK_PATH, DIVPOINTS_PATH, DIV_VERIFY_PATH, DIV_QUEUE_PATH
 from core.krx_cal import t_minus, to_date, iso
 from derive.dividend import facts
 from derive.dividend.facts import quarter_end, SEASON_DAYS
@@ -270,7 +270,7 @@ def check():
             err("미래 오염 시험", f"예측일 뒤의 사실을 바꾸니 예측 {leak.get('다른 예측', '?')}건이 바뀜 — 과거 예측에 미래가 섞임 · 예: {leak.get('예', [])[:1]}")
 
     # ── 앞으로 채점: 실제 배당결정이 나온 회차의 우리·컨센 오차 ──
-    sc = load_json(DIV_SCORE_PATH, {}).get("summary", {})
+    sc = load_json(DIV_VERIFY_PATH, {}).get("summary", {}).get("결산 금액(앞으로 채점)", {})
     if sc.get("채점 회차"):
         warn("채점", " · ".join(f"{k} {v}" for k, v in sc.items() if not isinstance(v, dict)))
 
