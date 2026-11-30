@@ -48,6 +48,7 @@ except Exception:
 # 피드 이름 = 거래소 상품 자료. 관제탑도 이 이름을 그대로 쓴다.
 KRX_STOCK, KRX_FUT, NXT_STOCK, UN_STOCK = "KRX 주식 시세", "KRX 주식선물 시세", "NXT 주식 시세", "통합 주식 시세"   # 통합 = KRX+NXT, 거래량·거래대금이 두 시장 합
 KRX_STATUS, KRX_INDEX, KRX_BOOK = "KRX 주식 상태", "KRX 지수 시세", "KRX 주식 호가"
+KRX_SPREAD = "KRX 주식선물 스프레드 시세"   # 원월물 − 근월물 한 상품, 값은 원
 PRE, OPEN_AUCTION, REGULAR, AUCTION, FUT_CLOSE, AFTER = "NXT 프리마켓", "개장 동시호가", "정규장", "마감 동시호가", "선물 마감까지", "NXT 애프터마켓"
 KRX_OPEN, AUCTION_START, KRX_CLOSE = "0900", "1520", "1530"   # 평소 KRX 개장·마감 동시호가 시작·마감
 PHASES = [
@@ -61,11 +62,11 @@ PHASES = [
 ONCE = float("inf")
 SCHEDULE = {   # 시간대: {피드: 받는 주기(초)} — 0 매 바퀴, ONCE 시간대에 들어와서 한 번
     PRE: {NXT_STOCK: 0, UN_STOCK: 0},
-    OPEN_AUCTION: {KRX_STOCK: 0, KRX_FUT: 0, NXT_STOCK: 0, UN_STOCK: 0},
-    REGULAR: {KRX_STOCK: 0, KRX_FUT: 0, KRX_INDEX: 0, KRX_STATUS: 300, UN_STOCK: 0},
-    AUCTION: {KRX_STOCK: 0, KRX_FUT: 0, KRX_INDEX: 0, KRX_STATUS: 300, KRX_BOOK: 10, UN_STOCK: 0},
-    FUT_CLOSE: {KRX_STOCK: ONCE, KRX_INDEX: ONCE, KRX_FUT: 0, NXT_STOCK: 0, UN_STOCK: 0},
-    AFTER: {KRX_FUT: ONCE, NXT_STOCK: 300, UN_STOCK: 300},
+    OPEN_AUCTION: {KRX_STOCK: 0, KRX_FUT: 0, KRX_SPREAD: 60, NXT_STOCK: 0, UN_STOCK: 0},
+    REGULAR: {KRX_STOCK: 0, KRX_FUT: 0, KRX_SPREAD: 60, KRX_INDEX: 0, KRX_STATUS: 300, UN_STOCK: 0},
+    AUCTION: {KRX_STOCK: 0, KRX_FUT: 0, KRX_SPREAD: 60, KRX_INDEX: 0, KRX_STATUS: 300, KRX_BOOK: 10, UN_STOCK: 0},
+    FUT_CLOSE: {KRX_STOCK: ONCE, KRX_INDEX: ONCE, KRX_FUT: 0, KRX_SPREAD: 60, NXT_STOCK: 0, UN_STOCK: 0},
+    AFTER: {KRX_FUT: ONCE, KRX_SPREAD: ONCE, NXT_STOCK: 300, UN_STOCK: 300},
 }
 ROUND_SECONDS = 1   # 한 바퀴 최소 간격
 CALENDAR_SECONDS = 86400   # KIS 휴장일 달력 — KIS 권장 하루 1회
@@ -84,6 +85,7 @@ def _krx_multi(due):
 _FETCH = {   # 피드: 받는 법({피드: 코드들} → {피드: {코드: 값}}). 같은 받는 법을 쓰는 피드는 한 번에 받는다
     KRX_STOCK: _krx_multi,
     KRX_FUT: _krx_multi,
+    KRX_SPREAD: lambda due: {KRX_SPREAD: md.multi_quote((), due[KRX_SPREAD])["futures"]},
     NXT_STOCK: lambda due: {NXT_STOCK: md.multi_quote(due[NXT_STOCK], venue="NXT")["stock"]},
     UN_STOCK: lambda due: {UN_STOCK: md.multi_quote(due[UN_STOCK], venue="UN")["stock"]},
     KRX_STATUS: lambda due: {KRX_STATUS: md.quote(due[KRX_STATUS])},
@@ -334,6 +336,11 @@ def minute_bars_since(codes, since, futures=False):
 def stock_futures():
     """상장 주식선물 [{code, underlying, month, multiplier, …}]. KIS 마스터 파일."""
     return _call([], lambda: md.stock_futures())
+
+
+def stock_futures_spreads():
+    """상장 주식선물 스프레드 [{code, underlying, near, far, multiplier, …}] — 시세는 KRX_SPREAD 피드. KIS 마스터 파일."""
+    return _call([], lambda: md.stock_futures_spreads())
 
 
 def minute_closes(code, count=3000):
