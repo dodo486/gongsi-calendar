@@ -49,6 +49,7 @@ except Exception:
 KRX_STOCK, KRX_FUT, NXT_STOCK, UN_STOCK = "KRX 주식 시세", "KRX 주식선물 시세", "NXT 주식 시세", "통합 주식 시세"   # 통합 = KRX+NXT, 거래량·거래대금이 두 시장 합
 KRX_STATUS, KRX_INDEX, KRX_BOOK = "KRX 주식 상태", "KRX 지수 시세", "KRX 주식 호가"
 KRX_SPREAD = "KRX 주식선물 스프레드 시세"   # 원월물 − 근월물 한 상품, 값은 원
+KRX_FUT_THEO = "KRX 주식선물 이론가"   # 거래소 이론가·이론 베이시스 — 종목마다 한 콜이라 느리게
 PRE, OPEN_AUCTION, REGULAR, AUCTION, FUT_CLOSE, AFTER = "NXT 프리마켓", "개장 동시호가", "정규장", "마감 동시호가", "선물 마감까지", "NXT 애프터마켓"
 KRX_OPEN, AUCTION_START, KRX_CLOSE = "0900", "1520", "1530"   # 평소 KRX 개장·마감 동시호가 시작·마감
 PHASES = [
@@ -63,9 +64,9 @@ ONCE = float("inf")
 SCHEDULE = {   # 시간대: {피드: 받는 주기(초)} — 0 매 바퀴, ONCE 시간대에 들어와서 한 번
     PRE: {NXT_STOCK: 0, UN_STOCK: 0},
     OPEN_AUCTION: {KRX_STOCK: 0, KRX_FUT: 0, KRX_SPREAD: 60, NXT_STOCK: 0, UN_STOCK: 0},
-    REGULAR: {KRX_STOCK: 0, KRX_FUT: 0, KRX_SPREAD: 60, KRX_INDEX: 0, KRX_STATUS: 300, UN_STOCK: 0},
-    AUCTION: {KRX_STOCK: 0, KRX_FUT: 0, KRX_SPREAD: 60, KRX_INDEX: 0, KRX_STATUS: 300, KRX_BOOK: 10, UN_STOCK: 0},
-    FUT_CLOSE: {KRX_STOCK: ONCE, KRX_INDEX: ONCE, KRX_FUT: 0, KRX_SPREAD: 60, NXT_STOCK: 0, UN_STOCK: 0},
+    REGULAR: {KRX_STOCK: 0, KRX_FUT: 0, KRX_SPREAD: 60, KRX_FUT_THEO: 300, KRX_INDEX: 0, KRX_STATUS: 300, UN_STOCK: 0},
+    AUCTION: {KRX_STOCK: 0, KRX_FUT: 0, KRX_SPREAD: 60, KRX_FUT_THEO: 300, KRX_INDEX: 0, KRX_STATUS: 300, KRX_BOOK: 10, UN_STOCK: 0},
+    FUT_CLOSE: {KRX_STOCK: ONCE, KRX_INDEX: ONCE, KRX_FUT: 0, KRX_SPREAD: 60, KRX_FUT_THEO: ONCE, NXT_STOCK: 0, UN_STOCK: 0},
     AFTER: {KRX_FUT: ONCE, KRX_SPREAD: ONCE, NXT_STOCK: 300, UN_STOCK: 300},
 }
 ROUND_SECONDS = 1   # 한 바퀴 최소 간격
@@ -86,6 +87,7 @@ _FETCH = {   # 피드: 받는 법({피드: 코드들} → {피드: {코드: 값}
     KRX_STOCK: _krx_multi,
     KRX_FUT: _krx_multi,
     KRX_SPREAD: lambda due: {KRX_SPREAD: md.multi_quote((), due[KRX_SPREAD])["futures"]},
+    KRX_FUT_THEO: lambda due: {KRX_FUT_THEO: md.futures_quote(due[KRX_FUT_THEO])},
     NXT_STOCK: lambda due: {NXT_STOCK: md.multi_quote(due[NXT_STOCK], venue="NXT")["stock"]},
     UN_STOCK: lambda due: {UN_STOCK: md.multi_quote(due[UN_STOCK], venue="UN")["stock"]},
     KRX_STATUS: lambda due: {KRX_STATUS: md.quote(due[KRX_STATUS])},

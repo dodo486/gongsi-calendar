@@ -259,6 +259,10 @@ def contexts():
     for e in earn_sched.collect(watch=stocks):
         earn.setdefault(e["code"], []).append(e)
     since = to_date(min((e["rcept_dt"] for e in store.load("decision").values()), default="99991231"))
+    sq = store.load("spread_quotes")
+    spreads = {}   # 종목: {원월물 YYYYMM: 가장 최근 날의 스프레드 시세} — ingest/feeds/spread
+    for code, q in (sq[max(sq)] if sq else {}).items():
+        spreads.setdefault(q["underlying"], {})[q["far"]] = {**q, "code": code, "date": max(sq)}
     out = []
     for s in sorted(stocks):
         c, ys = context(s, by.get(s, []), pol.get(s), acc.get(s), agm_records.get(s)), kd.get(s, {})
@@ -271,7 +275,8 @@ def contexts():
                     "share_counts": {quarter_end(fy, 4, c["acc"]): {"n": r["total"] / r["dps"], "dt": known[fy]} for fy, r in ys.items() if r["total"] and r["dps"]},
                     "earn": earn.get(s, []), "high_div": hd.get(s, {}),
                     "nfin": {k: {**r, "seen": to_date(r["seen"])} for k, r in nfin.get(s, {}).items()},
-                    "treasury": sorted(moves.get(s, []), key=lambda m: m["date"]), "buybacks": buybacks.get(s, [])})
+                    "treasury": sorted(moves.get(s, []), key=lambda m: m["date"]), "buybacks": buybacks.get(s, []),
+                    "spreads": spreads.get(s, {})})
     return out
 
 RATIO_KINDS = ("payout", "return")   # 순이익에 곱하는 비율 — 연결·별도가 다른 정책(같은 공시에 "연결 30% 이상, 별도 22%")
