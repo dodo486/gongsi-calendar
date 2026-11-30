@@ -39,7 +39,7 @@ PRUNE = 0.25        # 테마 정제: 나머지 평균과의 잔차 상관 하한
 MERGE = 0.6         # 테마 합치기: 테마 지수 상관 하한
 MIN_SIZE = 3
 UPKEEP_SECONDS = 60  # 하루 한 번 일(구독·소속표)을 챙기는 주기
-SOURCE = {md_feed.PRE: md_feed.NXT_STOCK, md_feed.OPEN_AUCTION: md_feed.NXT_STOCK}   # 시간대: 등락률을 재는 시세 — 그 밖엔 KRX. 개장 동시호가 KRX 가격은 전일 종가라 NXT
+SOURCE = {md_feed.REGULAR: md_feed.KRX_STOCK, md_feed.AUCTION: md_feed.KRX_STOCK}   # 시간대: 등락률을 재는 시세 — KRX 가 체결하는 동안만 KRX, 그 밖엔 NXT
 MARKETS = ("KOSPI", "KOSDAQ")   # 화면 시장 필터 — 켠 시장 조합마다 그 종목만으로 집계
 
 
@@ -173,7 +173,7 @@ def _action(groups, snap):
 
 def build_action(phase):
     g, names = _now["groups"], _now["names"]
-    feed = SOURCE.get(phase, md_feed.KRX_STOCK)
+    feed = SOURCE.get(phase, md_feed.NXT_STOCK)
     un = md_feed.latest(md_feed.UN_STOCK)
     snap = {c: {**names[c], "rate": pct(q["price"], q.get("prev_close")), "value": un.get(c, {}).get("value")}
             for c, q in md_feed.latest(feed).items() if c in names and q.get("price")}
