@@ -550,21 +550,46 @@ function showDetail(e){
 }
 
 // ── 엑셀: 보고 있는 달 1일부터 이후 배당 전부 (장부 그대로, 검색·시장 필터 반영) ──
-function exportXlsx(){
+const XL_KEY = "div.xlsx";   // 고른 엑셀 칸 이름들 — 이 브라우저에만
+function xlChosen(){
+  try{ const s = JSON.parse(localStorage.getItem(XL_KEY) || "null"); if(Array.isArray(s)) return new Set(s); }catch(_){}
+  return new Set(BOOK.fields.filter(f=> f.on).map(f=> f.name));
+}
+function openXlsxPicker(){   // 엑셀 칸 고르기 — 칸 목록은 장부(BOOK.fields)
+  document.getElementById("xlsxPick")?.remove();
+  const chosen = xlChosen(), groups = [...new Set(BOOK.fields.map(f=> f.group))];
+  const box = document.createElement("div");
+  box.id = "xlsxPick";
+  box.style.cssText = "position:fixed;right:16px;top:60px;z-index:50;max-height:80vh;overflow:auto;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:12px 14px;min-width:300px;box-shadow:0 8px 24px rgba(0,0,0,.45);font-size:13px";
+  box.innerHTML = `<div style="font-weight:700;margin-bottom:6px">📥 엑셀에 뽑을 칸</div>` + groups.map(g=> `
+    <div style="margin:8px 0 2px;font-weight:600"><label><input type="checkbox" data-g="${esc(g)}"> ${esc(g)}</label></div>` +
+    BOOK.fields.filter(f=> f.group === g).map(f=> `<label title="${esc(f.desc)}" style="display:block;margin-left:18px;color:var(--muted)">
+      <input type="checkbox" data-f="${esc(f.name)}"${chosen.has(f.name) ? " checked" : ""}> <span style="color:var(--text)">${esc(f.name)}</span></label>`).join("")).join("") +
+    `<div style="margin-top:12px;display:flex;gap:6px"><span class="chip xlsx" id="xlGo">엑셀 받기</span><span class="chip" id="xlReset">처음 칸으로</span><span class="chip" id="xlClose">닫기</span></div>`;
+  document.body.appendChild(box);
+  const boxes = [...box.querySelectorAll("input[data-f]")];
+  const sync = ()=> box.querySelectorAll("input[data-g]").forEach(gx=> {
+    const mine = boxes.filter(x=> BOOK.fields.find(f=> f.name === x.dataset.f).group === gx.dataset.g);
+    gx.checked = mine.every(x=> x.checked); gx.indeterminate = !gx.checked && mine.some(x=> x.checked);
+  });
+  const save = ()=> { try{ localStorage.setItem(XL_KEY, JSON.stringify(boxes.filter(x=> x.checked).map(x=> x.dataset.f))); }catch(_){} sync(); };
+  boxes.forEach(x=> x.addEventListener("change", save));
+  box.querySelectorAll("input[data-g]").forEach(gx=> gx.addEventListener("change", ()=> {
+    boxes.filter(x=> BOOK.fields.find(f=> f.name === x.dataset.f).group === gx.dataset.g).forEach(x=> { x.checked = gx.checked; });
+    save();
+  }));
+  box.querySelector("#xlReset").addEventListener("click", ()=> { boxes.forEach(x=> { x.checked = BOOK.fields.find(f=> f.name === x.dataset.f).on; }); save(); });
+  box.querySelector("#xlClose").addEventListener("click", ()=> box.remove());
+  box.querySelector("#xlGo").addEventListener("click", ()=> { const pick = new Set(boxes.filter(x=> x.checked).map(x=> x.dataset.f)); box.remove(); exportXlsx(pick); });
+  sync();
+}
+function exportXlsx(pick){
   const from = dISO(calendar.view.currentStart);
   const G = BOOK.grades;
   const picked = ROWS.filter(e=> shown(e) && e.ex_date >= from);
-  const rows = picked.map(e=> ({
-    "종목코드": "A" + e.code, "종목명": e.name, "시장": {KOSPI:"KP", KOSDAQ:"KQ"}[e.market] || e.market,
-    "날짜 구분": e.grade_label, "사례": e.case || "", "배당종류": e.div_type || "", "주당배당금(원)": e.per_share ? Number(e.per_share) : "",
-    "금액 구분": (BOOK.amount_grades[e.amount_grade] || {}).label || "",
-    "기준일": e.record_date, "배당매수일(T-2)": e.confirm_date, "배당락일(T-1)": e.ex_date,
-    "몇월 만기 후": e.after_expiry, "배당락 월물": e.ex_month,
-    "근거": e.basis_text, "금액 근거": e.amount_basis || "", "금액 후보": e.amount_cands || "", "특별배당 가능성": e.amount_special || "", "실적 서프라이즈 가능성": e.amount_surprise || "",
-    ...Object.fromEntries(Object.keys(BOOK.amount_logic.range).map(k=> [`우리 ${k}(원)`, (e.amount_range || {})[k] ?? ""])),
-    ...Object.fromEntries(Object.entries(BOOK.amount_logic.compare).map(([k, name])=> [`${name}(원)`, (e.amount_raw || {})[k] ?? ""])),
-    ...Object.fromEntries(Object.keys(BOOK.amount_logic.detail).map(k=> [k, (e.amount_detail || {})[k] ?? ""])),
-  }));
+  const fields = BOOK.fields.filter(f=> pick.has(f.name));
+  if(!fields.length){ alert("뽑을 칸을 하나 이상 고르세요."); return; }
+  const rows = picked.map(e=> Object.fromEntries(fields.map(f=> [f.name, (e.xl || {})[f.name] ?? ""])));
   if(!rows.length){ alert(`${from} 이후 배당이 없습니다.`); return; }
   // 서식 — 머리줄 남색, 구분은 화면 범례처럼 진함(확실)→회색(근거 약함)
   const LINE = {style:"thin", color:{rgb:"BFBFBF"}};
@@ -580,6 +605,7 @@ function exportXlsx(){
     const top = Math.max(...Object.values(table).map(g=> g.rank));
     return table[k] ? {fill:{fgColor:{rgb:XL_SCALE[Math.round(table[k].rank / top * (XL_SCALE.length - 1))]}}} : {};
   };
+  const COLOR = {date: e=> xlOf(G, e.grade), amount: e=> xlOf(A, e.amount_grade)};   // 칸의 색 기준(장부 fields.color) → 그 회차의 구분 색
   const paint = (ws, fn) => {
     const r = XLSX.utils.decode_range(ws["!ref"]);
     for(let R=r.s.r; R<=r.e.r; R++) for(let C=r.s.c; C<=r.e.c; C++){
@@ -589,27 +615,11 @@ function exportXlsx(){
     }
   };
   const ws = XLSX.utils.json_to_sheet(rows);
-  paint(ws, (R, C)=> R===0 ? HEAD : C===3 ? {...CELL, ...xlOf(G, picked[R-1].grade), font:{bold:true}}
-                          : C===7 ? {...CELL, ...xlOf(A, picked[R-1].amount_grade), font:{bold:true}} : CELL);   // 날짜 구분·금액 구분 칸 색 = 장부의 구분 표
-  ws["!cols"] = [9,16,5,34,50,9,11,26,11,13,13,13,10,70,30,30,30,30, ...[BOOK.amount_logic.range, BOOK.amount_logic.compare, BOOK.amount_logic.detail].flatMap(o=> Object.keys(o)).map(()=> 16)].map(w=> ({wch:w}));
+  paint(ws, (R, C)=> R===0 ? HEAD : fields[C].color ? {...CELL, ...COLOR[fields[C].color](picked[R-1]), font:{bold:true}} : CELL);
+  ws["!cols"] = fields.map(f=> ({wch: f.width}));
   ws["!autofilter"] = {ref: ws["!ref"]};
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "배당");
-  // 배당금 탭 — 금액과 그 금액을 구한 재료(장부 재료표 줄을 그대로: 값 — 쓴 원천). 계산 없음
-  const fact = (e, item) => (e.amount_inputs || []).filter(x=> x.item === item).map(x=> x.value ? `${x.value} — ${x.src}` : `(${x.status}) ${x.src}`).join("\n");
-  const amt = picked.map(e=> ({
-    "종목코드": "A" + e.code, "종목명": e.name, "배당종류": e.div_type || "", "회차": e.quarter || "", "배당락일(T-1)": e.ex_date,
-    "주당배당금(원)": e.per_share ? Number(e.per_share) : "", "금액 구분": (A[e.amount_grade] || {}).label || "", "금액 근거": e.amount_basis || "",
-    "금액 범위": Object.entries(e.amount_range || {}).map(([k, v])=> `${k} ${won(v)}`).join(" · "),
-    "갈린 해석": (e.amount_rules || []).join(" · "),
-    "당기순이익": fact(e, "올해 순이익(EPS)"), "올해 이미 지급": fact(e, "올해 이미 정한 배당"), "배당성향 3년": fact(e, "과거 배당성향(3년)"),
-    "나눌 주식 수": fact(e, "주식 수"), "정책": fact(e, "회사 정책"),
-  }));
-  const as = XLSX.utils.json_to_sheet(amt);
-  paint(as, (R, C)=> R===0 ? HEAD : C===6 ? {...WRAP, ...xlOf(A, picked[R-1].amount_grade), font:{bold:true}} : WRAP);
-  as["!cols"] = [9,16,9,9,12,11,26,60,30,18,40,50,30,50,70].map(w=> ({wch:w}));
-  as["!autofilter"] = {ref: as["!ref"]};
-  XLSX.utils.book_append_sheet(wb, as, "배당금");
   // 설명 탭 — 구분·칸 뜻. 장부의 구분 표를 그대로 씀
   const guide = [
     ["태그", "뜻 — 날짜 구분·금액 구분 이름 앞 [ ] 는 얼마나 확실한지"],
@@ -623,22 +633,7 @@ function exportXlsx(){
     ["※ 기말", "결산배당은 결산기말, 분기배당은 분기말, 중간배당은 반기말 — 구분 칸에는 그 배당종류의 말로 적힘"],
     [],
     ["칸", "뜻"],
-    ["종목코드", "A + 6자리 종목코드"],
-    ["시장", "KP 코스피 / KQ 코스닥"],
-    ["사례", "사례 구분의 근거 — 선진화 정관이 된 뒤 같은 종류 배당 회차(또는 이번 회차 기준일 안내 자율공시)와 DART 링크, 사례 없음이면 정관 확인 시점"],
-    ["배당매수일(T-2)", "이날까지 사야 배당을 받음 (기준일까지 결제되는 마지막 영업일의 2영업일 전)"],
-    ["배당락일(T-1)", "이날부터 사면 배당 없음 — 주가가 통상 배당액만큼 빠짐"],
-    ["몇월 만기 후", "배당매수일이 들어가지 않는 가장 끝 월물(배당매수일 당일 이전에 끝나는 마지막 만기, 만기 당일 포함) + '만기 후'"],
-    ["배당락 월물", "배당락이 걸리는 주식선물 월물 = 배당락일 이후 첫 만기(매월 둘째 목요일)"],
-    ["근거", "확정은 DART 공시일·링크, 예상은 예상 기준일·이유, 판정 근거, 날짜를 잡은 근거"],
-    ["금액 근거", "고른 금액의 근거 — 회사 정책이면 공시 날짜·제목과 계산식, 아니면 고른 신호의 계산 (분할·병합 보정, 올해 이미 정한 배당 뺌)"],
-    ["금액 후보", "신호별 예상 금액 — " + BOOK.amount_logic.signals.map(s=> `${s.name}(${s.types.map(t=> t.replace("배당", "")).join("·")})`).join(" · ") + ". 고르기: 금액 구분 순서(위 표)에서 후보가 있는 첫 구분, 그 안에서 가운데 값"],
-    ["금액 범위", "회사 정책을 해석하는 방법이 둘일 때만 — " + Object.entries(BOOK.amount_logic.range).map(([k, d])=> `${k}: ${d}`).join(" · ")],
-    ...Object.entries(BOOK.amount_logic.range).map(([k, d])=> [`우리 ${k}(원)`, d]),
-    ...Object.entries(BOOK.amount_logic.compare).map(([k, name])=> [`${name}(원)`, `${name} 신호가 낸 이번 회차 금액 그대로(우리 단위 맞추기·바닥 전)`]),
-    ...Object.entries(BOOK.amount_logic.detail),
-    ["갈린 해석", "범위를 만든 해석 규칙 — 아래 해석 규칙 표. 실제 배당이 나오면 규칙마다 기본·공격 중 어느 쪽이 맞았나 채점"],
-    ["배당금 탭", "예상 금액을 구한 재료 — 당기순이익(주당), 올해 이미 지급(회차별 배당결정), 배당성향 3년(사업보고서), 나눌 주식 수(기준 공시·보고서 + 그 뒤 자사주·분할), 정책(공시 글). 칸마다 '값 — 쓴 원천', 확정 배당은 재료 없음"],
+    ...fields.filter(f=> f.desc).map(f=> [f.name, f.desc]),
     ["참고 공시 탭", "이 목록 종목들에 대해 배당 산출이 읽은 DART 공시 전부(2년치)와 정기보고서 배당 표 — 공시마다 읽어 낸 내용과 원문 링크"],
     [],
     ["해석 규칙", "뜻 — 데이터로 아직 못 정한 가정. 기본이 장부 금액, 공격이 범위 끝"],
@@ -762,7 +757,7 @@ async function boot(){
 }
 
 document.getElementById("q").addEventListener("input",e=>{ filters.q=e.target.value; applyFilters(); if(sideMode==="queue") renderQueue(); });
-document.getElementById("xlsxBtn").addEventListener("click", exportXlsx);
+document.getElementById("xlsxBtn").addEventListener("click", openXlsxPicker);
 [["showBuy","buy"],["showEx","ex"]].forEach(([id,k])=>{
   const el = document.getElementById(id);
   el.checked = show[k];
