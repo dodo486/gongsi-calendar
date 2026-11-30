@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
 """들여오기 등록표 — 공시 종류(DOCS)와 주기 원천(FEEDS). 새 공시·새 원천은 여기 한 줄 + 파서·원천 파일 하나"""
-import os
+import os, json
 from dataclasses import dataclass
 from typing import Callable, Optional
-from core import universe
+from core import universe, store
 from ingest.parsers import dividend as dv, earn_sched as es, capital as cap, corporate as co, kind as kd
 from ingest.feeds import acc_mt, naver_cons, kind_highdiv, kind_dividend, index_pdf, naver_fin, kind_treasury, rate
 from ingest import coverage
+from ingest.parsers import policy_llm
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,27 @@ def _index_pdf():
     index_pdf.ensure()
     return os.path.exists(universe.PDF_PATH) and os.path.getmtime(universe.PDF_PATH) != before
 
+def _policy_read():
+    """배당 대상 종목의 계획서·주주환원 공시 + 정답 묶음 글을 LLM 이 읽고(안 읽은 것만) 공시 저장본의 정책 줄(rows)로 붙임 — 고배당 표 줄은 그대로"""
+    div = universe.div()
+    got = {kind: store.load(kind) for kind in ("plan", "return_plan")}
+    docs = [(f"공시: {e.get('name', '')} · 접수일 {e['rcept_dt']} · 제목 {e.get('subject') or e.get('title', '')}", policy_llm.text_of(kind, e))
+            for kind, st in got.items() for e in st.values() if e.get("code") in div]
+    policy_llm.read_all(docs + [("정답 묶음", g["text"]) for g in json.load(open(coverage.GOLD_PATH, encoding="utf-8"))])
+    changed = False
+    for kind, st in got.items():
+        st = dict(st)
+        for no, e in st.items():
+            rows = policy_llm.rows_of(policy_llm.text_of(kind, e)) if e.get("code") in div else None
+            rows = rows is not None and [r for r in e.get("rows", []) if r["kind"] == "high_div"] + [{**r, "text": r.get("quote", "")} for r in rows]
+            if rows is False or rows == e.get("rows"):
+                continue
+            st[no] = {**e, "rows": rows}
+            changed = True
+        if changed:
+            store.save(kind, st)
+    return changed
+
 FEEDS = [
     Feed("index_pdf", "pass", _index_pdf),       # 배당 대상 종목을 정하므로 맨 앞
     Feed("acc_mt", "pass", acc_mt.run),
@@ -74,6 +96,7 @@ FEEDS = [
     Feed("kind_highdiv", "day", kind_highdiv.run),
     Feed("kind_dividend", "day", kind_dividend.run),
     Feed("rates", "day", rate.run),
+    Feed("policy_read", "pass", _policy_read, after_docs=True),   # 계획서·주주환원 공시 정책 줄 LLM 판독 — 새 글만
     Feed("doc_coverage", "pass", lambda: coverage.run(DOCS), after_docs=True),   # 빠뜨린 공시·못 읽은 숫자·정답 묶음 — 공시를 다 받은 뒤
 ]
 

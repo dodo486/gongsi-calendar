@@ -42,10 +42,10 @@ def contexts():
                 f = fact_of(r, st["date"])
                 if not f:
                     continue
-                p = {**f, "base": _base(r, said), "date": st["date"], "src": st["rcept_no"], "title": st["title"], "by": "공시 자동"}
+                p = {**f, "base": _base(r, said), "date": st["date"], "src": st["rcept_no"], "title": st["title"], "by": "공시 자동", "since": since_of(r, st["date"])}
                 sig = policy_sig(p)
                 old = facts_.pop(sig, {})   # 같은 사실은 가장 최근 공시가 대표, 말한 공시는 모두 said(날짜·접수번호) — 검증은 그때까지 말한 것만(view)
-                facts_[sig] = {**p, "sig": sig, "said": old.get("said", []) + [(st["date"], st["rcept_no"])]}
+                facts_[sig] = {**p, "sig": sig, "since": min(p["since"], old.get("since", p["since"])), "said": old.get("said", []) + [(st["date"], st["rcept_no"])]}
         mine = checked.get(c["code"], {"사람": {}, "판독자": {}})
         man, bot = mine["사람"], mine["판독자"]
         rows = []
@@ -120,11 +120,19 @@ def samples(ctxs):
             s["growth"].append((fy, owner_ni(c, fy)[0] or 0, owner_ni(c, fy - 1)[0] or 0, final_of(c, fy), final_of(c, fy - 1)))
     return s
 
+def since_of(r, date):
+    """정책을 회사가 처음 정한 때(판독이 읽은 decided) — 날짜면 그날(월까지면 1일), "이전"이면 이 공시보다 앞(공시일 하루 전), 없으면 이 공시가 정함"""
+    d = r.get("decided") or ""
+    if d[:4].isdigit():
+        return datetime.date(int(d[:4]), int(d[5:7] or 1) if len(d) >= 7 else 1, int(d[8:10]) if len(d) >= 10 else 1)
+    return date - datetime.timedelta(days=1) if d else date
+
 def policy(ctx, fy):
-    """사업연도 fy 에 걸린 정책 줄 {(kind, slot, base): 줄} — 같은 칸은 사람 줄이 이기고, 그다음 최근 공시(같은 날이면 접수번호 뒤 = 정정).
+    """사업연도 fy 에 걸린 정책 줄 {(kind, slot, base): 줄} — 같은 칸은 사람 줄이 이기고, 그다음 회사가 처음 정한 때(since)가 늦은 것 —
+    해마다 내는 보고서가 옛 정책을 다시 적어도 새 정책을 못 덮음(같은 때면 공시가 늦은 것, 같은 날이면 접수번호 뒤 = 정정).
     상한만 있는 줄("최대 배당성향 40%", "총 주주환원 최대 5천억")은 수준이 아니라 칸을 다투지 않음 — 현금배당 총액만 상한이 범위로 쓰임, 고배당 표는 숫자 없음"""
     rows = sorted((p for p in ctx["policies"] if p["fy"][0] <= fy <= p["fy"][1] and (p["kind"] in ("cash", "high_div") or p.get("lo") is not None)),
-                  key=lambda p: (p["by"].startswith("사람"), p["date"], p["src"]))
+                  key=lambda p: (p["by"].startswith("사람"), p.get("since", p["date"]), p["date"], p["src"]))
     return {(p["kind"], p["slot"], p["base"]): p for p in rows}
 
 def evidence(ctx, fy):

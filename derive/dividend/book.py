@@ -89,7 +89,7 @@ def company_out(ctx, missed, today):
             "agms": [{"date": iso(a["date"]), "kind": a["kind"], "regular": a["regular"], "charter": a["charter"]}
                      for a in ctx["agms"]][-4:],
             "statements": [{**x, "date": iso(x["date"]), "read": policy_text(x["rows"])} for x in ctx["statements"] if x["date"] >= today - datetime.timedelta(days=365)],
-            "policies": [{**p, "date": iso(p["date"]), "said": [[iso(d), no] for d, no in p["said"]]} for p in ctx["policies"] if p["fy"][1] >= today.year - 1],
+            "policies": [{**p, "date": iso(p["date"]), **({"since": iso(p["since"])} if "since" in p else {}), "said": [[iso(d), no] for d, no in p["said"]]} for p in ctx["policies"] if p["fy"][1] >= today.year - 1],
             "reports": {fy: {"dps": d["dps"]} for fy, d in ctx["years"].items() if fy >= today.year - 1},
             "cons_dps": {fy: c["dps"] for fy in (today.year, today.year + 1) if (c := cons_of(ctx, fy, "dps"))},
             "exdivs": [{**x, "date": iso(x["date"])} for x in ctx["exdivs"]][-6:],

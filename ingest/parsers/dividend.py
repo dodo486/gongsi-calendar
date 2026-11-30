@@ -2,7 +2,6 @@
 """배당 공시 파서 — 원문 → 값 (접속 없음). 어떤 공시에 쓰는지는 ingest/registry.py"""
 import re, datetime
 from core.krx_cal import norm_date
-from ingest.parsers.policy import policy_rows
 
 DATE = r"(\d{4}[-.]\d{1,2}[-.]\d{1,2}|\d{4}\s*년\s*\d{1,2}\s*월\s*\d{1,2}\s*일)"
 
@@ -88,11 +87,11 @@ def parse_exdiv(t):
     return {"ex_date": m[1], "reason": m[2]} if m else {}
 
 def parse_return(t):
-    """수시공시의무관련사항(공정공시) — 공시제목, 주주환원·배당 관련이면 내용과 정책 줄(policy_rows)"""
+    """수시공시의무관련사항(공정공시) — 공시제목, 주주환원·배당 관련이면 내용(정책 줄은 policy_llm 이 읽음)"""
     m = re.search(r"공시제목\s*(.+?)\s*수시공시내용", t)
     subject = m[1].strip() if m else ""
     text = t[m.end(): m.end() + 2500].split("예정 공시 일시")[0].strip() if m and re.search(r"주주환원|배당", subject) else ""
-    return {"subject": subject, "text": text, "rows": policy_rows(subject + " " + text) if text else []}
+    return {"subject": subject, "text": text}
 
 EXCERPT_WORDS = re.compile(r"배당|주주\s*환원|자기\s*주식|자사주")
 EXCERPT_PAD, EXCERPT_MAX = 250, 12000
@@ -100,7 +99,7 @@ HIGH_DIV = re.compile(r"고배당기업\s*여부\s*(미해당|해당)")
 HD_PAYOUT = re.compile(r"직전\s*사업연도\s*\((\d{4})\)\s*배당성향\s*\(%\)\s*(-?[\d.]+)")
 
 def parse_plan(t):
-    """밸류업·지배구조보고서 — 배당 절차 문장(날짜용 lines), 배당·환원·자사주 문단 발췌(excerpt), 발췌의 정책 줄(policy_rows), 새 양식 고배당기업 표(정책 줄 high_div)"""
+    """밸류업·지배구조보고서 — 배당 절차 문장(날짜용 lines), 배당·환원·자사주 문단 발췌(excerpt, 정책 줄은 policy_llm 이 읽음), 새 양식 고배당기업 표(high_div)"""
     lines = []
     for m in re.finditer(r"배당\s*기준일|배당\s*절차|선\s*배당|배당액을?\s*먼저", t):
         s = t[max(0, m.start() - 80): m.end() + 120].strip()
@@ -120,11 +119,10 @@ def parse_plan(t):
     return {"lines": lines, "rows": plan_rows(excerpt), "excerpt": excerpt}
 
 def plan_rows(excerpt):
-    """계획서 발췌 → 정책 줄 + 고배당기업 표 줄. 발췌에서 읽어 파서를 고치면 원문을 다시 받지 않고 저장본으로 다시 읽는다.
-    정정 공시는 정정 전 표가 앞에, 정정 후가 뒤에 와서 고배당 표는 마지막 것(pick 과 같은 규칙)"""
+    """계획서 발췌 → 고배당기업 표 줄(새 양식 표라 서식이 정해져 있음). 정정 공시는 정정 전 표가 앞에, 정정 후가 뒤에 와서 마지막 것(pick 과 같은 규칙)"""
     last = lambda rx: (list(rx.finditer(excerpt)) or [None])[-1 if "정정" in excerpt else 0]
     hd, hp = last(HIGH_DIV), last(HD_PAYOUT)
-    rows = policy_rows(excerpt)
+    rows = []
     if hd:
         fy = int(hp[1]) + 1 if hp else None
         rows.append({"kind": "high_div", "slot": "연간", "on": hd[1] == "해당", "fy": [fy, fy], "text": hd[0]})

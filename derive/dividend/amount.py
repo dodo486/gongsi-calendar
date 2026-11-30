@@ -7,7 +7,7 @@ import math, statistics
 from core.krx_cal import iso
 from core import futures
 from derive.dividend import law
-from derive.dividend.facts import spiked, SPECIAL_MULT, GROUP
+from derive.dividend.facts import spiked, SPECIAL_MULT, GROUP, NET_BASES
 
 EARN_UP, MIN_SAMPLES = 1.1, 20   # 이익 증가 회사 배당 증가율 — 그 사업연도 전 해들에서 배움
 CONS_MIN, CONS_DAYS = 3, 90   # 컨센을 믿는 기관 수·기준일 신선도
@@ -128,7 +128,7 @@ def policy_levels(x, view):
     (컨센은 같은 정책을 보고 낸 숫자라 실적이 진짜 는 해는 통과). 총환원율·총환원 금액은 자사주 포함이라 현금 몫을 곱함 — 그 총환원을 밝힌 공시가 현금·자사주도
     나눠 밝혔고(현금 몫이 그 공시에서 옴) 그해 현금배당 총액도 있으면, 그 현금 총액이 같은 계획의 현금이라 총환원에서 현금을 다시 만들지 않음.
     별도 기준 정책은 별도 순이익 올해 분기 실적 합 ÷ 주식 수(자회사 배당이 상반기에 몰려 ×4/3 하면 과대 — 과거 21건 오차 중앙 3.3% vs 17.5%).
-    조정 기준(일회성·비경상 제외 등 우리가 모르는 이익) 비율 정책은 금액으로 안 바꿈"""
+    분모가 순이익(연결·별도)이 아닌 비율 정책(조정 이익·FCF·배당수입 등 우리가 모르는 분모)은 금액으로 안 바꿈"""
     pol, sh, prev, eps, out = x["policy"], x["shares"], x["prev_adj"], x["eps"], []
     cap = SPECIAL_MULT * max(prev, x["cons_dps"]["dps"] if x["cons_dps"] else 0)
     share, share_txt = x["share"], x["share_txt"]
@@ -137,14 +137,14 @@ def policy_levels(x, view):
     src = lambda p: f"{iso(p['date'])} {p['title']}"
     more = lambda p: " 이상" if p["hi"] is None else ""
     for (kind, slot, _), p in pol.items():
-        if kind == "dps" and slot == "결산" and p["hi"]:
+        if kind == "dps" and slot == "결산" and p["hi"] and p.get("strength", "확정") == "확정":
             out.append({"role": "exact", "value": p["hi"], "per": "회차", "floor": False, "why": f"{src(p)} 결산 주당 {p['hi']:,.0f}원"})
-        elif kind == "dps" and slot == "연간" and p["hi"]:
+        elif kind == "dps" and slot == "연간" and p["hi"] and p.get("strength", "확정") == "확정":
             out.append({"role": "exact", "value": p["hi"], "per": "연간", "floor": False, "why": f"{src(p)} {x['fy']}년 주당 {p['hi']:,.0f}원"})
         elif kind == "cash" and slot == "연간" and sh:
             out.append({"role": "range", "value": ((p["lo"] or 0) / sh, (p["hi"] or math.inf) / sh), "floor": True,
                         "why": f"{src(p)} {x['fy']} 현금배당 총액 {(p['lo'] or 0) / 1e8:,.0f}억~" + (f"{p['hi'] / 1e8:,.0f}억" if p["hi"] else "") + f" ÷ {sh / 1e8:,.2f}억주"})
-        elif kind in ("payout", "return") and not (kind == "return" and same_plan(p)) and p["lo"] and p["base"] != "조정":
+        elif kind in ("payout", "return") and not (kind == "return" and same_plan(p)) and p["lo"] and p["base"] in NET_BASES:
             rate = (p["lo"] + p["hi"]) / 2 if p["hi"] else p["lo"]
             base, base_txt = ((x["sep_eps"], f"별도 순이익 올해 분기 실적 합 ÷ {sh / 1e8:,.2f}억주") if p["base"] == "별도" and x["sep_eps"]
                               else (eps, x["eps_txt"]))

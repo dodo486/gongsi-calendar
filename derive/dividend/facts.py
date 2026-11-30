@@ -85,7 +85,6 @@ NOTICE_LOOKBACK_DAYS = 45
 SPECIAL_MULT = 2
 AGM_DAYS = 90   # 상법상 정기주총 기한(결산 뒤 3개월) — 연간 배당 공개일을 모를 때
 TREASURY_FROM = 2024   # KIND 자사주 신고·체결을 받기 시작한 해
-ADJUSTED = re.compile(r"일회성|비경상|비반복|조정")   # 정책 기준 이익이 조정 이익(우리가 모르는 이익)
 
 def spiked(prior, v):
     """튄 값인가 — 그 전 값들 중앙의 SPECIAL_MULT 배 넘음 (특별배당·일회성 이익 판정 한 곳)"""
@@ -281,17 +280,17 @@ def contexts():
     return out
 
 RATIO_KINDS = ("payout", "return")   # 순이익에 곱하는 비율 — 연결·별도가 다른 정책(같은 공시에 "연결 30% 이상, 별도 22%")
+NET_BASES = ("연결", "별도")   # 우리가 아는 분모(순이익) — 조정 이익·FCF·배당수입 등은 금액으로 못 바꿈
 
 def said_bases(rows):
     """회사가 비율마다 밝힌 기준 {kind: 연결·별도} — 오래된 것부터 받은 정책 줄에서 마지막으로 밝힌 것"""
-    return {r["kind"]: r["base"] for r in rows if r.get("base") and r["kind"] in RATIO_KINDS}
+    return {r["kind"]: r["base"] for r in rows if r.get("base") in NET_BASES and r["kind"] in RATIO_KINDS}
 
 def _base(p, said):
-    """정책 기준 — 비율만: 문장이 조정 이익(일회성·비경상 제외 등)이면 조정 > 문장에 밝힌 기준 > 그 회사가 같은 비율에 밝힌 기준(said_bases) > 연결.
-    금액(주당·총액·고배당 표)은 기준 없음"""
+    """정책 기준 — 비율만: 판독이 읽은 기준(연결·별도·조정) > 그 회사가 같은 비율에 밝힌 기준(said_bases) > 연결. 금액(주당·총액·고배당 표)은 기준 없음"""
     if p["kind"] not in RATIO_KINDS:
         return ""
-    return "조정" if ADJUSTED.search(p.get("text") or "") else p.get("base") or said.get(p["kind"]) or "연결"
+    return p.get("base") or said.get(p["kind"]) or "연결"
 
 def policy_sig(p):
     """정책 사실 열쇠 — 종류·칸·하한·상한·사업연도(출처 공시는 빼고: 여러 공시가 같은 말을 하면 한 사실). 값이 바뀌면 열쇠도 바뀌어 다시 확인 목록에"""
@@ -303,7 +302,7 @@ def fact_of(r, date):
     fy = [date.year, date.year + r["years"] - 1] if r.get("years") and not r["fy"][0] else _fys(r["fy"], date)   # "3년간 300억원" — 공시한 해부터
     if fy[1] < date.year - (1 if date.month <= 3 else 0):
         return None
-    n = max(fy[1] - fy[0] + 1, 1) if r.get("per") == "기간" else 1
+    n = max(fy[1] - fy[0] + 1, 1) if r.get("per") == "기간" and r["kind"] not in RATIO_KINDS else 1   # 비율은 기간 합이 없음
     return {**r, "fy": fy, "per": "해", "lo": r["lo"] / n if r.get("lo") else r.get("lo"), "hi": r["hi"] / n if r.get("hi") else r.get("hi"),
             **({"total": (r.get("lo"), r.get("hi"))} if n > 1 else {})}
 
