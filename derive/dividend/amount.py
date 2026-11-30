@@ -125,12 +125,15 @@ def policy_levels(x, view):
     """1단계 — 이 사업연도 정책 줄 하나하나를 해석 view(INTERPRET)로 금액으로 → [{role, value, per, why, floor}], level 줄은 rules = 이 줄이 기대는 해석 규칙.
     role: exact 회사가 정한 금액 · level 정책으로 계산한 연간 금액 · range 현금 총액 범위(value = (하한, 상한)). 최소 주당 금액은 금액이 아니라 바닥이라 estimate 에서.
     floor(값) = 최소 요건이라 단위 맞출 때 올림. 순이익 × 비율이 작년·연간 컨센 DPS 중 큰 값의 SPECIAL_MULT 배 넘으면 일회성 이익이라 뺌
-    (컨센은 같은 정책을 보고 낸 숫자라 실적이 진짜 는 해는 통과). 총환원율·총환원 금액은 자사주 포함이라 현금 몫을 곱함.
+    (컨센은 같은 정책을 보고 낸 숫자라 실적이 진짜 는 해는 통과). 총환원율·총환원 금액은 자사주 포함이라 현금 몫을 곱함 — 그 총환원을 밝힌 공시가 현금·자사주도
+    나눠 밝혔고(현금 몫이 그 공시에서 옴) 그해 현금배당 총액도 있으면, 그 현금 총액이 같은 계획의 현금이라 총환원에서 현금을 다시 만들지 않음.
     별도 기준 정책은 별도 순이익 올해 분기 실적 합 ÷ 주식 수(자회사 배당이 상반기에 몰려 ×4/3 하면 과대 — 과거 21건 오차 중앙 3.3% vs 17.5%).
     조정 기준(일회성·비경상 제외 등 우리가 모르는 이익) 비율 정책은 금액으로 안 바꿈"""
     pol, sh, prev, eps, out = x["policy"], x["shares"], x["prev_adj"], x["eps"], []
     cap = SPECIAL_MULT * max(prev, x["cons_dps"]["dps"] if x["cons_dps"] else 0)
     share, share_txt = x["share"], x["share_txt"]
+    told_cash = any(kind == "cash" and slot == "연간" for kind, slot, _ in pol)
+    same_plan = lambda p: told_cash and x["share_src"] == p["src"]   # 현금 총액이 이 총환원과 같은 계획
     src = lambda p: f"{iso(p['date'])} {p['title']}"
     more = lambda p: " 이상" if p["hi"] is None else ""
     for (kind, slot, _), p in pol.items():
@@ -141,7 +144,7 @@ def policy_levels(x, view):
         elif kind == "cash" and slot == "연간" and sh:
             out.append({"role": "range", "value": ((p["lo"] or 0) / sh, (p["hi"] or math.inf) / sh), "floor": True,
                         "why": f"{src(p)} {x['fy']} 현금배당 총액 {(p['lo'] or 0) / 1e8:,.0f}억~" + (f"{p['hi'] / 1e8:,.0f}억" if p["hi"] else "") + f" ÷ {sh / 1e8:,.2f}억주"})
-        elif kind in ("payout", "return") and p["lo"] and p["base"] != "조정":
+        elif kind in ("payout", "return") and not (kind == "return" and same_plan(p)) and p["lo"] and p["base"] != "조정":
             rate = (p["lo"] + p["hi"]) / 2 if p["hi"] else p["lo"]
             base, base_txt = ((x["sep_eps"], f"별도 순이익 올해 분기 실적 합 ÷ {sh / 1e8:,.2f}억주") if p["base"] == "별도" and x["sep_eps"]
                               else (eps, x["eps_txt"]))
@@ -150,7 +153,7 @@ def policy_levels(x, view):
                 out.append({"role": "level", "value": rate / 100 * base * k, "floor": kind == "payout" and p["hi"] is None, "rules": [],
                             "why": f"{src(p)} {'목표 배당성향' if kind == 'payout' else '총주주환원율'} {rate:g}%{more(p)} × 주당 {base:,.0f}원({base_txt})"
                                    + ("" if kind == "payout" else f" × 현금 {share:.0%}({share_txt})")})
-        elif kind == "budget" and share is not None and sh:
+        elif kind == "budget" and not same_plan(p) and share is not None and sh:
             loose = x["share_src"] != p["src"]   # 현금 비율을 이 공시가 안 밝힘(과거 비율·다른 공시)
             late = p.get("now", 1) < 1   # 자회사 배당수입 중 아직 안 들어온 몫이 있음
             now = 1 if INTERPRET["배당수입 시점"][view] else p.get("now", 1)
@@ -256,7 +259,7 @@ def estimate(x, med):
     last = rl or x["last_dps"]
     unit = next((u for u in (1000, 500, 100, 50, 10, 5) if last % u == 0 and last >= 2 * u), 1)
     up = lambda v: next(math.ceil(v / u) * u for u in (unit, 500, 100, 50, 10, 5, 1) if u <= unit and math.ceil(v / u) * u <= v * 1.1)   # 올림이 요건의 10% 넘게 키우면 더 작은 단위로
-    fit = lambda v, floor: (rl if rl and rl < v <= rl * KEEP_PREV else up(v)) if floor else round(v / unit) * unit
+    fit = lambda v, floor: (rl if rl and rl < v <= rl * KEEP_PREV else up(v)) if floor else next((round(v / u) * u for u in (unit, 500, 100, 50, 10, 5, 1) if u <= unit and round(v / u)), 0)   # 단위보다 작으면 더 작은 단위로
     floors = [(0, "")]
     if final and x["reg_now"]:
         r = x["reg_now"]
