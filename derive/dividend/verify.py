@@ -14,6 +14,7 @@ from derive.dividend.facts import quarter_end, GROUP
 from derive.dividend.inputs import contexts, view
 from derive.dividend import predict
 from derive.dividend.date import GRADES
+from derive.dividend.amount import VIEWS
 
 LEAK_YEARS = 5   # 미래 오염 시험 — 최근 이만큼 해의 6월 초(분기·중간)·12월 초(결산)
 BAD = 1000
@@ -106,7 +107,7 @@ def forward():
              "배당 종류별": by(lambda x: x["key"].split("|")[1]),
              "컨센 기관 수별": by(lambda x: "0곳" if not x["cons_n"] else "1~2곳" if x["cons_n"] < 3 else "3곳+"),
              "고른 경로별": by(lambda x: x["route"].split(" —")[0]), "고배당기업": by(lambda x: x["high_div"]), "회사 정책": by(lambda x: x["policy"]),
-             "해석 규칙별": {rule: {v: hits([x["sig_err"][f"범위 {v}"] for x in rows if rule in x.get("rules", [])]) for v in ("기본", "공격")}
+             "해석 규칙별": {rule: {v: hits([x["sig_err"][f"범위 {v}"] for x in rows if rule in x.get("rules", [])]) for v in VIEWS}
                          for rule in sorted({r for x in rows for r in x.get("rules", [])})},
              "신호별": {s: hits([x["sig_err"][s] for x in rows if s in x["sig_err"]]) for s in sorted({s for x in rows for s in x["sig_err"]})}}, rows)
 

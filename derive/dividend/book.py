@@ -15,7 +15,7 @@ from derive.dividend.facts import quarter_owner, pattern, cons_of, policy_text
 from derive.dividend.inputs import contexts, view, for_date
 from derive.dividend import predict
 from derive.dividend.date import GRADES, TAGS, END_WORD, FLOAT_FROM, judge, ladder, grade_out
-from derive.dividend.amount import AMOUNT_GRADES, SIGNALS, NAMES, INTERPRET
+from derive.dividend.amount import AMOUNT_GRADES, SIGNALS, NAMES, INTERPRET, RANGE, STEPS
 
 FILED_DAYS = 90   # 공시 회차는 최근 접수분만 (지난 회차는 companies 이력)
 
@@ -131,7 +131,8 @@ def build():
     nxt = next((d for d in exps if d > today), "")
     payload = {"generated_at": stamp(), "today": today,
                "tags": TAGS, "amount_grades": AMOUNT_GRADES,
-               "amount_logic": {"signals": [{"name": NAMES[s.__name__], "types": types} for s, types in SIGNALS], "interpret": {k: v["desc"] for k, v in INTERPRET.items()}},
+               "amount_logic": {"signals": [{"name": NAMES[s.__name__], "types": types} for s, types in SIGNALS], "interpret": {k: v["desc"].format(**v) for k, v in INTERPRET.items()},
+                                "range": RANGE, "steps": STEPS},
                "grades": {k: {**g, **{f: g[f].format(end="기말") for f in ("label", "desc", "rule")}} for k, g in GRADES.items()}, "next_expiry": nxt,
                "today_ids": [r["id"] for r in rows if r["kind"] == "div" and r.get("rcept_dt") == ymd(today)],
                "upcoming_ids": [r["id"] for r in rows if r["kind"] == "div" and today < r["ex_date"] and (not nxt or r["ex_date"] <= nxt)],

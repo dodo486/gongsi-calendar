@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """배당 금액 — 금액 재료(inputs.for_amount 의 v)만 읽는다. 날짜는 date.
 신호(SIGNALS)는 자기 배당 종류에서만 돌고 후보 하나({value, per, basis, grade?, floor?, aggr?}) 또는 None 을 낸다. per 연간 = 연간 DPS, 회차 = 이번 회차 DPS.
-estimate 가 한 줄로: 이번 회차로(this_round) → 단위 → 바닥 → 고르기(select: AMOUNT_GRADES 순서의 첫 구분, 그 안에서 가운데 값).
+estimate 가 STEPS 순서로 한 줄에.
 USES = 신호마다 읽는 재료(확인 목록이 "이 금액에 쓰인 재료"를 고를 때)"""
 import math, statistics
 from core.krx_cal import iso
 from derive.dividend import law
-from derive.dividend.facts import spiked, SPECIAL_MULT
+from derive.dividend.facts import spiked, SPECIAL_MULT, GROUP
 
 EARN_UP, MIN_SAMPLES = 1.1, 20   # 이익 증가 회사 배당 증가율 — 그 사업연도 전 해들에서 배움
 CONS_MIN, CONS_DAYS = 3, 90   # 컨센을 믿는 기관 수·기준일 신선도
@@ -15,9 +15,12 @@ INTERPRET = {   # 해석이 둘인 규칙 — 데이터로 아직 못 정한 가
     "현금 몫": {"기본": False, "공격": True, "desc": "총환원 금액 공시가 현금 비율을 안 밝히면 — 기본: 과거 비율 · 공격: 전부 현금"},
     "배당수입 시점": {"기본": False, "공격": True, "desc": "자회사 배당수입 연동 총환원 — 기본: 올해 들어온 몫만 · 공격: 전부 이번에"},
     "고배당 유지 비용": {"기본": 2, "공격": math.inf,
-                   "desc": "고배당기업 유지에 작년 DPS 의 2배 넘게 필요하면(회사가 그만큼 준다고 안 밝힘) — 기본: 포기 · 공격: 유지 (2025 요건 충족 회사들의 필요 인상은 최대 1.48배)"},
-}
-VIEWS = ("기본", "공격")
+                   "desc": "고배당기업 유지에 작년 DPS 의 {기본}배 넘게 필요하면(회사가 그만큼 준다고 안 밝힘) — 기본: 포기 · 공격: 유지 (2025 요건 충족 회사들의 필요 인상은 최대 1.48배)"},
+}   # desc 의 {기본}·{공격} 은 그 규칙의 값
+RANGE = {"보수": "회사 정책을 빼고 고른 값", "기본": "장부 금액(INTERPRET 기본 해석)", "공격": "회사 정책을 INTERPRET 공격 해석으로 고른 값"}   # 범위 끝 — 장부·엑셀은 이 표를 읽음
+VIEWS = tuple(k for k in RANGE if k != "보수")   # 해석 = 범위 끝 중 회사 정책을 쓰는 둘
+STEPS = ("신호 표 — 배당 종류에 맞는 신호만 후보를 냄", "이번 회차로(this_round) — 연간 후보는 올해 이미 정한 배당을 빼고 남은 회차 수로 나눔",
+         "단위·바닥 — 직전 금액의 단위로 맞추고 그해 분기·중간 금액·회사가 밝힌 최소 주당 아래로 안 줌", "고르기(select) — 금액 구분 순서에서 후보가 있는 첫 구분, 그 안에서 가운데 값")   # 금액 단계 — 장부·엑셀은 이 표를 읽음
 USES = {"repeat_last": ("작년 결산 몫", "올해 이미 정한 배당"), "consensus_left": ("연간 컨센 DPS", "올해 이미 정한 배당"),
         "payout_eps": ("과거 배당성향(3년)", "올해 순이익(EPS)", "올해 이미 정한 배당"), "earn_up": ("작년 결산 몫", "올해 지배순이익"),
         "stated": ("회사 정책", "올해 순이익(EPS)", "주식 수", "현금 몫(총환원 중 배당)", "작년 연간 DPS", "올해 이미 정한 배당", "밸류업 공시", "부채비율", "고배당기업")}
@@ -182,8 +185,7 @@ def stated(x, med, got):
     return {"value": base["value"], "per": "연간", "grade": "회사범위" if rng else "정책계산", "floor": base["floor"],
             "basis": f"{base['why']} → 연간 {base['value']:,.0f}원", **aggr}
 
-SIGNALS = [(repeat_last, ("결산배당", "분기배당", "중간배당")), (consensus_left, ("결산배당", "분기배당", "중간배당")),
-           (payout_eps, ("결산배당",)), (earn_up, ("결산배당",)), (stated, ("결산배당", "분기배당", "중간배당"))]   # (신호, 도는 배당 종류) — 이익 반영은 앞의 직전 반복 결과(got)를 받아 씀
+SIGNALS = [(repeat_last, tuple(GROUP)), (consensus_left, tuple(GROUP)), (payout_eps, ("결산배당",)), (earn_up, ("결산배당",)), (stated, tuple(GROUP))]   # (신호, 도는 배당 종류) — 이익 반영은 앞의 직전 반복 결과(got)를 받아 씀
 NAMES = {"repeat_last": "직전 반복", "consensus_left": "컨센", "payout_eps": "성향×이익", "earn_up": "이익 반영", "stated": "회사 정책"}
 
 def this_round(x, c, key="value"):
@@ -248,13 +250,13 @@ def estimate(x, med):
     span = {}
     if best and aggr > best["value"]:
         calm = select({k: c for k, c in cands.items() if k != "stated"})
-        span = {"보수": min(cands[calm]["value"] if calm else best["value"], best["value"]), "기본": best["value"], "공격": aggr}
+        span = dict(zip(RANGE, (min(cands[calm]["value"] if calm else best["value"], best["value"]), best["value"], aggr)))
     cons = cands.get("consensus_left")
     route = (f"컨센 경로 — 기관 {x['cons_n']}곳, 컨센 뒤 회사 공시 없음" if best and best["grade"] == "시장추정" else
              "우리 계산 — " + ("컨센 없음" if not cons else "회사가 올해 금액(주당·현금배당 총액)을 밝힘" if cands.get("stated", {}).get("grade") in ("회사정함", "회사범위") else cons["distrust"]))
     empty = (f"작년({fy - 1}) 결산배당 안 함 — 올해 근거({x['evidence'] or '없음'})로는 금액을 못 정함" if final and x["last_final"] == 0 else "금액 이력 없음")
     return {"per_share": str(best["value"]) if best else "", "amount_route": route, "amount_range": span, "amount_rules": st["rules"] if span else [],
-            "amount_basis": f"{best['basis']} [{route}]" + (f" · 보수 {span['보수']:,}원 ~ 공격 {span['공격']:,}원({st['aggr_why']})" if span else "") if best else empty,
+            "amount_basis": f"{best['basis']} [{route}]" + (" · " + " ~ ".join(f"{k} {v:,}원" for k, v in span.items()) + f"({st['aggr_why']})" if span else "") if best else empty,
             "amount_special": special, "amount_surprise": surprise,
             "amount_signals": [{k: c[k] for k in ("signal", "name", "value", "basis", "grade")} for c in cands.values()],
             "amount_cands": " · ".join(f"{c['name']} {c['value']:,}원" for c in cands.values()),
