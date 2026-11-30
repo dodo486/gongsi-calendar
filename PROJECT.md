@@ -125,7 +125,8 @@ python -m app.launch               # 폴러+웹 동시 기동 + 크롬 앱창 (�
 
 - 실시간 시세는 `core/market.py` 시세 허브가 시간대별 `SCHEDULE` 대로 받는다. 기능(`monitor.py` 의 `FEATURES`: 종가 차익·인더스트리)은
   허브 구독자로 붙고 구독자마다 자기 스레드에서 돈다. 기능 하나 = `derive/<기능>.py` + `web/tabs/<기능>.js·css` + 등록 두 줄.
-- 인더스트리 등락률: NXT 프리마켓(08:00~08:30)은 NXT 시세, 개장 동시호가부터는 KRX 시세(동시호가 중엔 예상체결가).
+- 인더스트리 등락률: KRX 개장(09:00) 전은 NXT 시세(08:50~09:00 은 NXT 마지막 체결가), 그 뒤는 KRX 시세 —
+  개장 동시호가 중 KRX 다종목 시세 가격은 전일 종가다(2026-11-30 실측). 거래대금은 통합(KRX+NXT) 시세.
   묶음은 60초마다 확인해 하루 한 번 다시 묶는다(`data/cache/industry_groups.json`).
 - 휴장일: 공휴일 규칙 + KIS 휴장일 달력(`data/cache/krx_calendar.json`, 하루 1회)이 휴장이라는 날.
 - 웹 화면 갱신은 **SSE(서버 푸시)**. `index.html` 의 30초 `setInterval` 은 SSE 실패 대비 폴백이고,

@@ -39,7 +39,7 @@ PRUNE = 0.25        # 테마 정제: 나머지 평균과의 잔차 상관 하한
 MERGE = 0.6         # 테마 합치기: 테마 지수 상관 하한
 MIN_SIZE = 3
 UPKEEP_SECONDS = 60  # 하루 한 번 일(구독·소속표)을 챙기는 주기
-SOURCE = {md_feed.PRE: md_feed.NXT_STOCK}   # 시간대: 등락률을 재는 시세 — 그 밖엔 KRX(개장 동시호가엔 예상체결가)
+SOURCE = {md_feed.PRE: md_feed.NXT_STOCK, md_feed.OPEN_AUCTION: md_feed.NXT_STOCK}   # 시간대: 등락률을 재는 시세 — 그 밖엔 KRX. 개장 동시호가 KRX 가격은 전일 종가라 NXT
 MARKETS = ("KOSPI", "KOSDAQ")   # 화면 시장 필터 — 켠 시장 조합마다 그 종목만으로 집계
 
 
