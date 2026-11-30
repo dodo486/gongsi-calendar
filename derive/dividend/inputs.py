@@ -235,8 +235,9 @@ def for_amount(ctx, t, fy, rec, today):
     ex_of = lambda record: to_date(t_minus(iso(record), 1))
     exp = lambda ym: expiry_of(int(ym[:4]), int(ym[4:]))
     ex = ex_of(rec)
-    code, sq = next(((c, q) for c, q in ctx["spreads"].items() if exp(q["near"]) < ex <= exp(q["far"]) and q["spot"] and q["rate"] is not None),
-                    (None, None))   # 배당락이 두 만기 사이인 스프레드 — 그 구간 배당이 스프레드에 들어감
+    ex_month = next(f"{y}{m:02d}" for y, m in ((ex.year, ex.month), (ex.year + ex.month // 12, ex.month % 12 + 1)) if expiry_of(y, m) >= ex)   # 배당락 월물 = 배당락일 뒤 첫 만기
+    code, sq = next(((c, q) for c, q in ctx["spreads"].items() if q["far"] == ex_month and exp(q["near"]) < ex and q["spot"] and q["rate"] is not None),
+                    (None, None))   # 차월물 = 배당락 월물, 근월물 만기는 배당락일 전 — 이번 배당이 차월물에만 들어감
     spread = None
     if sq:
         qt, day = sq["quote"], to_date(sq["date"])
