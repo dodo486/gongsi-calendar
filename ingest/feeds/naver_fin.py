@@ -4,9 +4,10 @@
 기간 이름 "2026/12"·"2026/12(E)" 의 YYYY/MM = 그 기간 끝 달. 지금 모습만 보여 주므로 매일 받아 바뀐 날만 쌓음(값마다 처음 본 날 = 알게 된 날).
 store naver_fin = {종목: {"연결|Y|2026/12": {"est": 추정인가, "seen": 처음 본 날, "v": {칸: 값}}, ..., "컨센": {"seen", "v": {"기관수", "기준일"}}}}
 컨센 = 메인 화면의 투자의견 컨센서스 추정 기관 수와 그 기준일 — 컨센을 믿을지(몇 곳·언제) 판단"""
-import re, html, datetime, http.cookiejar, urllib.request
+import re, datetime, http.cookiejar, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from core import store, universe
+from ingest.sources.page import text, table
 
 PAGE = "https://navercomp.wisereport.co.kr/v2/company/c1010001.aspx?cmp_cd={}"
 AJAX = "https://navercomp.wisereport.co.kr/v2/company/ajax/cF1001.aspx?cmp_cd={}&fin_typ={}&freq_typ={}&encparam={}&id=gHeadCt1"
@@ -20,17 +21,17 @@ def _fetch(code):
     try:
         page = get(PAGE.format(code))
         enc = re.search(r"encparam\s*[:=]\s*'([^']+)'", page)[1]
-        txt = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<script.*?</script>", " ", page, flags=re.S))).split())
+        txt = text(re.sub(r"<script.*?</script>", " ", page, flags=re.S))
         cons = re.search(r"\[기준:(\d{4})\.(\d{2})\.(\d{2})\] 투자의견컨센서스.*?추정기관수 \S+ \S+ \S+ \S+ (\d+)", txt)
         out = {"컨센": {"est": False, "v": {"기관수": int(cons[4]), "기준일": f"{cons[1]}-{cons[2]}-{cons[3]}"}}} if cons else {}
         for basis, ft, freq in TABLES:
             t = get(AJAX.format(code, ft, freq, enc))
-            heads = [" ".join(html.unescape(re.sub(r"<[^>]+>", " ", h)).split()) for h in re.findall(r"<th[^>]*>(.*?)</th>", t, re.S)]
+            heads = [text(h) for h in re.findall(r"<th[^>]*>(.*?)</th>", t, re.S)]
             periods = [(h[:7], "(E)" in h) for h in heads if re.match(r"\d{4}/\d{2}", h)]
-            for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", t, re.S):
+            for tr, tds in table(t):
                 th = re.search(r"<th[^>]*>(.*?)</th>", tr, re.S)
-                tds = [" ".join(html.unescape(re.sub(r"<[^>]+>", " ", td)).split()).replace(",", "") for td in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S)]
-                name = th and " ".join(html.unescape(re.sub(r"<[^>]+>", " ", th[1])).split())
+                tds = [x.replace(",", "") for x in tds]
+                name = th and text(th[1])
                 if name and len(tds) == len(periods):
                     for (p, est), v in zip(periods, tds):
                         if re.fullmatch(r"-?\d+(\.\d+)?", v):

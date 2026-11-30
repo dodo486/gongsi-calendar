@@ -160,16 +160,16 @@ try{ Object.assign(show, JSON.parse(localStorage.getItem("div.show") || "{}")); 
 const ALT_TXT = {A1:"작년 날짜 반복", A2:"올해 주총·실적발표 기준"};
 const COND_TXT = {D13:"결산기말 전 한 달에 주총용 명부폐쇄만 있음", D14:"결산기말 전 한 달에 배당 기준일 공고 없음"};
 const CH_TXT = {O:"이사회가 기준일을 따로 정할 수 있음", X:"기준일이 결산기말로 고정"};
-const GRADE_LOOK = {   // 날짜 구분(장부 grades 키)마다 캘린더 표시 색(buy 매수일·ex 락일)·엑셀 칸 색
-  "확정": {buy:"background:#fca5a5;border:1px solid #fca5a5;color:#3a0a0a;font-weight:600", ex:"background:#dc2626;border:1px solid #dc2626;color:#fff;font-weight:600", xl:"F8CBAD"},
-  "공고": {buy:"background:#fca5a5;border:1px solid #fca5a5;color:#3a0a0a;font-weight:600", ex:"background:#dc2626;border:1px solid #dc2626;color:#fff;font-weight:600", xl:"F4B084"},
-  "미변경": {buy:"background:#eab308;border:1px solid #eab308;color:#241a00;font-weight:600", ex:"background:#eab308;border:1px solid #eab308;color:#241a00;font-weight:600", xl:"FFD966"},
-  "사례기말": {buy:"background:#fde68a;border:1px solid #fde68a;color:#241a00;font-weight:600", ex:"background:#fde68a;border:1px solid #fde68a;color:#241a00;font-weight:600", xl:"FFE699"},
-  "사례지정": {buy:"background:rgba(234,179,8,.18);border:1.5px solid #eab308;color:#fde047;font-weight:600", ex:"background:rgba(234,179,8,.18);border:1.5px solid #eab308;color:#fde047;font-weight:600", xl:"FFF2CC"},
-  "사례없음": {buy:"background:transparent;border:1.5px dashed #eab308;color:#fde047;font-weight:600", ex:"background:transparent;border:1.5px dashed #eab308;color:#fde047;font-weight:600", xl:"EDEDED"},
-  "근거약함": {buy:"background:transparent;border:1.5px dotted #a3a3a3;color:#d4d4d4;font-weight:600", ex:"background:transparent;border:1.5px dotted #a3a3a3;color:#d4d4d4;font-weight:600", xl:"D9D9D9"}
+const GRADE_LOOK = {   // 날짜 구분(장부 grades 키)마다 캘린더 표시 모양(buy 매수일·ex 락일)
+  "확정": {buy:"background:#fca5a5;border:1px solid #fca5a5;color:#3a0a0a;font-weight:600", ex:"background:#dc2626;border:1px solid #dc2626;color:#fff;font-weight:600"},
+  "공고": {buy:"background:#fca5a5;border:1px solid #fca5a5;color:#3a0a0a;font-weight:600", ex:"background:#dc2626;border:1px solid #dc2626;color:#fff;font-weight:600"},
+  "미변경": {buy:"background:#eab308;border:1px solid #eab308;color:#241a00;font-weight:600", ex:"background:#eab308;border:1px solid #eab308;color:#241a00;font-weight:600"},
+  "사례기말": {buy:"background:#fde68a;border:1px solid #fde68a;color:#241a00;font-weight:600", ex:"background:#fde68a;border:1px solid #fde68a;color:#241a00;font-weight:600"},
+  "사례지정": {buy:"background:rgba(234,179,8,.18);border:1.5px solid #eab308;color:#fde047;font-weight:600", ex:"background:rgba(234,179,8,.18);border:1.5px solid #eab308;color:#fde047;font-weight:600"},
+  "사례없음": {buy:"background:transparent;border:1.5px dashed #eab308;color:#fde047;font-weight:600", ex:"background:transparent;border:1.5px dashed #eab308;color:#fde047;font-weight:600"},
+  "근거약함": {buy:"background:transparent;border:1.5px dotted #a3a3a3;color:#d4d4d4;font-weight:600", ex:"background:transparent;border:1.5px dotted #a3a3a3;color:#d4d4d4;font-weight:600"}
 };
-const AMOUNT_XL = {"공시":"F8CBAD", "회사정함":"FFD966", "회사범위":"FFE699", "정책계산":"FFE699", "시장추정":"FFF2CC", "과거패턴":"FFF2CC", "근거약함":"EDEDED", "없음":"D9D9D9"};   // 금액 구분(장부 amount_grades 키)마다 엑셀 칸 색
+const XL_SCALE = ["F8CBAD", "F4B084", "FFD966", "FFE699", "FFF2CC", "EDEDED", "D9D9D9"];   // 엑셀 칸 색 — 확실(진함) → 근거 약함(연함). 구분표 순위로 고름
 
 let _divUp = [], _divSort = {key:"ex", dir:1};   // 기본: 배당락일 오름차순(가까운 날 먼저)
 function divRowsHtml(){                 // 정렬 상태(_divSort) 반영해 배당락 표 행 생성
@@ -572,8 +572,10 @@ function exportXlsx(){
   const CELL = {alignment:{vertical:"top"}, border:BOX};
   const WRAP = {alignment:{vertical:"top", wrapText:true}, border:BOX};
   const A = BOOK.amount_grades;
-  const fillOf = k => G[k] ? {fill:{fgColor:{rgb:GRADE_LOOK[k].xl}}} : {};
-  const fillOfA = k => A[k] ? {fill:{fgColor:{rgb:AMOUNT_XL[k]}}} : {};
+  const xlOf = (table, k)=> {   // 구분표(날짜 G · 금액 A)의 순위 → XL_SCALE 색
+    const top = Math.max(...Object.values(table).map(g=> g.rank));
+    return table[k] ? {fill:{fgColor:{rgb:XL_SCALE[Math.round(table[k].rank / top * (XL_SCALE.length - 1))]}}} : {};
+  };
   const paint = (ws, fn) => {
     const r = XLSX.utils.decode_range(ws["!ref"]);
     for(let R=r.s.r; R<=r.e.r; R++) for(let C=r.s.c; C<=r.e.c; C++){
@@ -583,8 +585,8 @@ function exportXlsx(){
     }
   };
   const ws = XLSX.utils.json_to_sheet(rows);
-  paint(ws, (R, C)=> R===0 ? HEAD : C===3 ? {...CELL, ...fillOf(picked[R-1].grade), font:{bold:true}}
-                          : C===7 ? {...CELL, ...fillOfA(picked[R-1].amount_grade), font:{bold:true}} : CELL);   // 날짜 구분·금액 구분 칸 색 = 장부의 구분 표
+  paint(ws, (R, C)=> R===0 ? HEAD : C===3 ? {...CELL, ...xlOf(G, picked[R-1].grade), font:{bold:true}}
+                          : C===7 ? {...CELL, ...xlOf(A, picked[R-1].amount_grade), font:{bold:true}} : CELL);   // 날짜 구분·금액 구분 칸 색 = 장부의 구분 표
   ws["!cols"] = [9,16,5,34,50,9,11,26,11,13,13,13,10,70,30].map(w=> ({wch:w}));
   ws["!autofilter"] = {ref: ws["!ref"]};
   const wb = XLSX.utils.book_new();
@@ -600,7 +602,7 @@ function exportXlsx(){
     "나눌 주식 수": fact(e, "주식 수"), "정책": fact(e, "회사 정책"),
   }));
   const as = XLSX.utils.json_to_sheet(amt);
-  paint(as, (R, C)=> R===0 ? HEAD : C===6 ? {...WRAP, ...fillOfA(picked[R-1].amount_grade), font:{bold:true}} : WRAP);
+  paint(as, (R, C)=> R===0 ? HEAD : C===6 ? {...WRAP, ...xlOf(A, picked[R-1].amount_grade), font:{bold:true}} : WRAP);
   as["!cols"] = [9,16,9,9,12,11,26,60,30,18,40,50,30,50,70].map(w=> ({wch:w}));
   as["!autofilter"] = {ref: as["!ref"]};
   XLSX.utils.book_append_sheet(wb, as, "배당금");
@@ -644,7 +646,7 @@ function exportXlsx(){
     if(row[0]==="태그" || row[0]==="날짜 구분 칸 색" || row[0]==="금액 구분 칸 색" || row[0]==="칸" || row[0]==="해석 규칙") return HEAD;
     if(row[0]==="뽑은 범위") return NOTE;
     const key = String(row[2] || "");
-    return C===0 ? {...WRAP, ...(key.startsWith("금액:") ? fillOfA(key.slice(3)) : fillOf(key)), font:{bold:true}} : WRAP;
+    return C===0 ? {...WRAP, ...(key.startsWith("금액:") ? xlOf(A, key.slice(3)) : xlOf(G, key)), font:{bold:true}} : WRAP;
   });
   gs["!cols"] = [{wch:44}, {wch:90}];
   XLSX.utils.book_append_sheet(wb, gs, "설명");

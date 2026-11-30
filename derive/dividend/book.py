@@ -87,7 +87,6 @@ def build():
                 continue
             url = DART_VIEW + f["rcept_no"]
             r = {**{k: v for k, v in f.items() if k != "decided"}, "url": url, "kind": "div",
-                 "confirm_date": t_minus(f["record_date"], 2), "ex_date": t_minus(f["record_date"], 1),
                  "basis_text": f"DART 공시 {iso(f['rcept_dt'])} {url}"}
             p = noticed.get(f["record_date"])
             if f["per_share"]:
@@ -101,7 +100,6 @@ def build():
             if p["grade"] == "공고":
                 continue
             rows.append({"name": c["name"], "code": c["code"], "market": c["market"], **p, "kind": "est", "url": "",
-                         "confirm_date": t_minus(p["record_date"], 2), "ex_date": t_minus(p["record_date"], 1),
                          "amount_src": "예상" if p["per_share"] else "",
                          "basis": f"{p['quarter']} {p['div_type']} · {p['method']} — {p['why']} · {p['anchor']} · 금액 {p['amount_basis']}",
                          "headline": f"예상 기준일 {_md(p['record_date'])} — {p['reason']}",
@@ -110,6 +108,7 @@ def build():
     for r in rows:
         t, g = r.get("div_type", ""), GRADES[r["grade"]]
         r["id"] = f"{r['code']}|{t}|{r['record_date']}"
+        r["confirm_date"], r["ex_date"] = t_minus(r["record_date"], 2), t_minus(r["record_date"], 1)
         r["grade_label"] = _label(r["grade"], t)
         r["rank"] = g["rank"]
         after = [d for d in exps if d <= r["confirm_date"]]

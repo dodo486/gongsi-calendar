@@ -3,11 +3,12 @@
 - 키: dart_key.txt
 - TLS 는 net(사내망 대응), 저장·경로는 base 를 쓴다
 """
-import io, json, os, re, sys, time, datetime, threading, zipfile, urllib.request, urllib.error, ssl, html, http.client
+import io, json, os, re, sys, time, datetime, threading, zipfile, urllib.request, urllib.error, ssl, http.client
 from core import store
 from core.krx_cal import ymd, days_ago
 from core.paths import BASE, save_json, load_json, CACHE_DIR
 from ingest.sources import net   # import 시 TLS opener 세팅
+from ingest.sources.page import text
 
 _KEY_PATH = os.path.join(BASE, "dart_key.txt")
 if not os.path.exists(_KEY_PATH):
@@ -153,7 +154,7 @@ def doc_text(rcept_no):
     for enc in ("utf-8", "euc-kr", "cp949"):
         try: txt = data.decode(enc); break
         except Exception: txt = data.decode("utf-8", "replace")
-    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", txt)))
+    return text(txt)
 
 CORP_PATH = os.path.join(CACHE_DIR, "corp_codes.json")
 _corp = None

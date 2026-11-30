@@ -15,6 +15,7 @@
 """
 import sys, re, datetime
 from ingest.sources import net  # 사내망 TLS opener 세팅
+from ingest.sources.page import table
 import requests
 from core.paths import save_json, load_json
 from core.krx_cal import iso, ymd, days_ago
@@ -43,13 +44,7 @@ def _kodex_pdf(fid):
 def _tiger_html_table(url, data):
     r = requests.post(url, data=data, headers=UA, timeout=30)
     r.raise_for_status()
-    txt = r.content.decode("utf-8", "replace")
-    out = []
-    for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", txt, re.S | re.I):
-        cells = [re.sub(r"<[^>]+>|&nbsp;", " ", c).strip() for c in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", tr, re.S | re.I)]
-        if cells:
-            out.append([re.sub(r"\s+", " ", c) for c in cells])
-    return out
+    return [cells for _, cells in table(r.content.decode("utf-8", "replace"), "t[dh]") if cells]
 
 def _tiger_pdf(fund):
     rows = _tiger_html_table(TIGER + "/pdf/excel.do",

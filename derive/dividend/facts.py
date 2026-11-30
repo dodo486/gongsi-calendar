@@ -129,23 +129,22 @@ def context(stock, entries, policy, acc, agm_records):
 
     filings = assemble([{**e, "div_type": e.get("div_type") or ""} for e in entries if e["kind"] in ("decision", "record")], acc)
     rounds = []
+
+    def add(t, record, decided, **rest):
+        fy, q, qe = slot_of(t, decided if decided and decided < record else record, acc, record)
+        rounds.append({"type": t, "fy": fy, "q": q, "qe": qe, "record": record, "decided": decided, **rest})
     for r in filings:
         if not r["decided"] or r["div_type"] not in TYPE_QUARTERS:
             continue
-        t, record, decided = r["div_type"], to_date(r["record_date"]), to_date(r["decided"])
-        fy, q, qe = slot_of(t, decided if decided < record else record, acc, record)
-        rounds.append({"type": t, "fy": fy, "q": q, "qe": qe, "record": record, "decided": decided,
-                       "dps": r["per_share"], "pay": to_date(r["pay_date"]), "src": "공시", "rcept_no": r["rcept_no"],
-                       "note": r["note"], "total": r["total"]})
+        add(r["div_type"], to_date(r["record_date"]), to_date(r["decided"]), dps=r["per_share"], pay=to_date(r["pay_date"]), src="공시", rcept_no=r["rcept_no"],
+            note=r["note"], total=r["total"])
     seen = {(r["type"], r["record"]) for r in rounds}
     for t, decided, record in (policy or {}).get("rows", []):
         record, decided = to_date(record), to_date(decided)
         if decided and record and decided < record - datetime.timedelta(days=180):
             decided = None   # 회사 표 오기(확정일이 기준일보다 반년 넘게 앞섬 — 예: 2025-02-06 → 2026-02-28)
         if record and (t, record) not in seen:
-            fy, q, qe = slot_of(t, decided if decided and decided < record else record, acc, record)
-            rounds.append({"type": t, "fy": fy, "q": q, "qe": qe, "record": record, "decided": decided,
-                           "dps": "", "pay": None, "src": "정기보고서 표", "rcept_no": "", "note": [], "total": 0})
+            add(t, record, decided, dps="", pay=None, src="정기보고서 표", rcept_no="", note=[], total=0)
             seen.add((t, record))
     rounds.sort(key=lambda r: r["record"])
     for r in rounds:

@@ -3,9 +3,9 @@
 체결내역 = 날마다 실제 체결 수량. 배당대상주식수 보정(실행된 만큼 = 체결, 남은 만큼 = 신고 − 체결)에 씀. 유가·코스닥 따로 요청.
 store kind_treasury = {"decl": {"종목|이름|신고일|구분|기간": {...}}, "trd": {"종목|이름|체결일|구분": {...}}, "upto": 마지막으로 받은 날}
 처음엔 SINCE 부터, 그 뒤엔 마지막 날 OVERLAP 일 전부터 다시 받음(진행 중인 신고의 체결 수량이 늘어남)"""
-import re, html, datetime
+import datetime
 from core import store
-from ingest.sources.kind import get
+from ingest.sources.kind import table, pages
 
 URL = "https://kind.krx.co.kr/corpgeneral/treasurystk.do"
 SINCE = "2024-01-01"
@@ -16,21 +16,9 @@ METHOD = {"decl": "searchDeclOfTreasuryStkAcqDisp", "trd": "searchTrdOfTreasuryS
 
 def rows(kind, market, start, end):
     """신고내역(decl)·체결내역(trd) 한 시장의 기간 전부 → 칸 목록 (앞에 종목코드)"""
-    out, page = [], 1
-    while True:
-        t = get(URL, [("method", METHOD[kind]), ("pageIndex", page), ("currentPageSize", PAGE), ("orderMode", "0"), ("orderStat", "D"), ("isurCd", ""),
-                      ("repIsuSrtCd", ""), ("searchGubun", kind), ("marketType", market), ("trstkGubun", "all"), ("acqDispGubun", "all"),
-                      ("fromDate", start), ("toDate", end), ("searchCorpName", ""), ("corpName", "")], ref=URL + "?method=loadInitPage")
-        got = []
-        for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", t, re.S):
-            isur = re.search(r"companysummary_open\('(\w+)'\)", tr)
-            tds = [" ".join(html.unescape(re.sub(r"<[^>]+>", " ", td)).split()) for td in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S)]
-            if isur and len(tds) >= 6:
-                got.append([isur[1] + "0"] + tds)
-        out += got
-        if len(got) < PAGE:
-            return out
-        page += 1
+    return pages(URL, [("method", METHOD[kind]), ("orderMode", "0"), ("orderStat", "D"), ("isurCd", ""), ("repIsuSrtCd", ""), ("searchGubun", kind),
+                       ("marketType", market), ("trstkGubun", "all"), ("acqDispGubun", "all"), ("fromDate", start), ("toDate", end), ("searchCorpName", ""),
+                       ("corpName", "")], URL + "?method=loadInitPage", PAGE, lambda t: [[isur] + tds for isur, tr, tds in table(t) if isur and len(tds) >= 6])
 
 def run():
     data = dict(store.load("kind_treasury")) or {"decl": {}, "trd": {}}

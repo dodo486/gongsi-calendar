@@ -36,15 +36,19 @@ HD_SHOW = 5   # 고배당 대조에서 낱낱이 보여줄 수
 # 사례 정답표 (설계 §5.1) — 종목코드: [(검사 이름, 함수(회사, 예상들) → bool)]
 def _judg(c, t):
     return (c.get("judgments") or {}).get(t) or {}
+SHARED = {"결산 = 결산기말 고정": lambda c, ev: _judg(c, "결산배당").get("method") == "고정",
+          "결산 = 이사회 지정": lambda c, ev: _judg(c, "결산배당").get("method") == "유동",
+          "결산 정관상 이사회 지정 가능": lambda c, ev: (c["charter"].get("결산") or {}).get("v") == "O"}   # 여러 회사가 같이 쓰는 검사
+same = lambda name: (name, SHARED[name])
 GOLDEN = {
-    "039490": ("키움증권", [("결산 = 결산기말 고정", lambda c, ev: _judg(c, "결산배당").get("method") == "고정"),
+    "039490": ("키움증권", [same("결산 = 결산기말 고정"),
                          ("직전 결산 회차 금액 먼저 공시", lambda c, ev: any(r["div_type"] == "결산배당" and r.get("amount_first") for r in c["rounds"][:1]))]),
     "001720": ("신영증권", [("결산월 3", lambda c, ev: c["acc_mt"] == 3 and c["acc_known"]),
                          ("결산 = 결산기말(3/31) 고정", lambda c, ev: _judg(c, "결산배당").get("method") == "고정"
                                                        and all(e["record_date"].endswith("-03-31") for e in ev if e["div_type"] == "결산배당"))]),
-    "011070": ("LG이노텍", [("결산 정관상 이사회 지정 가능", lambda c, ev: (c["charter"].get("결산") or {}).get("v") == "O"),
+    "011070": ("LG이노텍", [same("결산 정관상 이사회 지정 가능"),
                           ("결산 결정기관 주총", lambda c, ev: c["organ"].get("결산") == "주주총회"),
-                          ("결산 = 이사회 지정", lambda c, ev: _judg(c, "결산배당").get("method") == "유동")]),
+                          same("결산 = 이사회 지정")]),
     "086790": ("하나금융지주", [("다음 결산 회차엔 기준일 예고 없음(안내가 나온 회차에만)",
                             lambda c, ev: all(e["ladder"][2]["state"] == "off" for e in ev if e["div_type"] == "결산배당"))]),
     "005930": ("삼성전자", [("결산 정관상 결산기말 고정", lambda c, ev: (c["charter"].get("결산") or {}).get("v") == "X"),
@@ -52,8 +56,8 @@ GOLDEN = {
     "095660": ("네오위즈", [("결산 = 선진화 정관 · 사례 없음", lambda c, ev: _judg(c, "결산배당").get("method") == "고정"
                                                           and _judg(c, "결산배당").get("grade") == "사례없음")]),
     "017670": ("SK텔레콤", [("분기 = 이사회 지정", lambda c, ev: _judg(c, "분기배당").get("method") == "유동")]),
-    "004020": ("현대제철", [("결산 정관상 이사회 지정 가능", lambda c, ev: (c["charter"].get("결산") or {}).get("v") == "O"),
-                         ("결산 = 이사회 지정", lambda c, ev: _judg(c, "결산배당").get("method") == "유동")]),
+    "004020": ("현대제철", [same("결산 정관상 이사회 지정 가능"),
+                         same("결산 = 이사회 지정")]),
 }
 
 
