@@ -159,8 +159,11 @@ def build():
     xl = XL_BASE + [(f"우리 {k}(원)", "비교", d + f" — {book_view}(주당배당금)과 같으면 빈칸", True, None, 12,
                      lambda r, k=k: "" if (g := r.get("amount_range", {})).get(k) == g.get(book_view) else g.get(k, ""))
                     for k, d in RANGE.items() if k != book_view] \
-        + [(f"{NAMES[k]}(원)", "비교", f"{NAMES[k]} 신호가 낸 이번 회차 금액 그대로(우리 단위 맞추기·바닥 전)", True, None, 12,
-            lambda r, k=k: r.get("amount_raw", {}).get(k, "")) for k in COMPARE] \
+        + [f for s, types in SIGNALS for k in (s.__name__,) for f in (
+            (f"{NAMES[k]}(원)", "신호", f"{NAMES[k]} 신호({'·'.join(types)})가 낸 이번 회차 금액 그대로(우리 단위 맞추기·바닥 전)", k in COMPARE, None, 12,
+             lambda r, k=k: r.get("amount_raw", {}).get(k, "")),
+            (f"{NAMES[k]} 근거", "신호", f"{NAMES[k]} 신호가 그 값을 낸 경우와 계산", k in COMPARE, None, 30,
+             lambda r, k=k: next((c["basis"] for c in r.get("amount_signals", []) if c["signal"] == k), "")))] \
         + [(k, "스프레드", d, on, None, 16, lambda r, k=k: r.get("amount_detail", {}).get(k, "")) for k, (d, on) in SPREAD_DETAIL.items()] \
         + [(f"재료: {i}", "재료", "장부 재료표 그대로 — 값 — 쓴 원천", False, None, 40,
             lambda r, i=i: "\n".join(f"{x['value']} — {x['src']}" if x["value"] else f"({x['status']}) {x['src']}" for x in r.get("amount_inputs", []) if x["item"] == i))
