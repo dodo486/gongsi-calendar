@@ -136,13 +136,13 @@ def policy(ctx, fy):
     return {(p["kind"], p["slot"], p["base"]): p for p in rows}
 
 def evidence(ctx, fy):
-    """이 사업연도에 결산배당이 있다고 볼 근거(문장) — 작년 결산배당, 회사 정책, 연간 컨센 DPS. 없으면 """""
+    """이 사업연도에 결산배당이 있다고 볼 근거(문장) — 작년 결산배당, 회사 정책(배당을 할지 검토 중이면 그렇다고 붙임 — 가능성도 버리지 않음), 연간 컨센 DPS. 없으면 """""
     last, pol, c = final_of(ctx, fy - 1), policy(ctx, fy), cons_of(ctx, fy, "dps")
     p = max(pol.values(), key=lambda p: p["date"]) if pol else None
     po = ctx["years"].get(fy - 1, {}).get("payout", 0)
     return (f"작년({fy - 1}) 결산배당 {last:,}원" if last else f"작년({fy - 1}) 배당함(연간 {annual_dps(ctx, fy - 1):,.0f}원 · 배당성향 {po:g}%)"
             if last is None and (annual_dps(ctx, fy - 1) or po > 0)
-            else f"{iso(p['date'])} {p['title']}" if p else f"{iso(c['date'])} 연간 컨센 DPS {c['dps']:,}원" if c else "")
+            else f"{iso(p['date'])} {p['title']}" + (" — 배당 실시 검토 중" if p.get("strength") == "검토" else "") if p else f"{iso(c['date'])} 연간 컨센 DPS {c['dps']:,}원" if c else "")
 
 def cash_share(ctx, fy):
     """총주주환원(배당 + 자사주) 중 현금배당 비율 → (비율, 근거). 한 공시 안에서 그해 현금·자사주(또는 총환원·자사주) 금액을 나눠 밝혔으면

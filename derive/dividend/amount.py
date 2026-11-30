@@ -17,6 +17,8 @@ INTERPRET = {   # 해석이 둘인 규칙 — 데이터로 아직 못 정한 가
     "배당수입 시점": {"기본": False, "공격": True, "desc": "자회사 배당수입 연동 총환원 — 기본: 올해 들어온 몫만 · 공격: 전부 이번에"},
     "고배당 유지 비용": {"기본": 2, "공격": math.inf,
                    "desc": "고배당기업 유지에 작년 DPS 의 {기본}배 넘게 필요하면(회사가 그만큼 준다고 안 밝힘) — 기본: 포기 · 공격: 유지 (2025 요건 충족 회사들의 필요 인상은 최대 1.48배)"},
+    "확정 안 된 정책": {"기본": False, "공격": True, "desc": "회사가 목표·검토로만 밝힌 정책(\"~까지 확대 목표\", \"배당 검토\") — 기본: 안 씀 · 공격: 씀"},
+    "조정 이익": {"기본": False, "공격": True, "desc": "분모가 조정 이익(일회성·비경상 제외 등 우리가 모르는 이익)인 비율 정책 — 기본: 금액 못 냄 · 공격: 순이익으로 근사"},
 }   # desc 의 {기본}·{공격} 은 그 규칙의 값
 SPREAD_DETAIL = {   # 스프레드 신호가 장부·엑셀에 내는 칸 — 칸 이름: (뜻, 엑셀에 처음 켜 둠)
     "SP 상품": ("차월물 − 근월물 주식선물 스프레드(거래소 상장 상품, 예 1월물 − 12월물) — 이번 회차 배당락일이 두 만기 사이일 때", True),
@@ -121,15 +123,21 @@ def keeps(x):
     """작년보다 배당을 안 줄일 회사 — 밸류업 공시를 냈거나 작년 실적으로 고배당기업(수집)"""
     return x["valueup"] or bool(x["high_div"])
 
+UNSURE = ("목표", "검토")   # 판독 strength 중 회사가 약속하지 않은 것
+
+def policies(x, view):
+    """이 해석(view)에서 쓰는 정책 줄 — 목표·검토로만 밝힌 정책은 '확정 안 된 정책' 해석이 켜진 쪽만"""
+    return {k: p for k, p in x["policy"].items() if p.get("strength") not in UNSURE or INTERPRET["확정 안 된 정책"][view]}
+
 def policy_levels(x, view):
     """1단계 — 이 사업연도 정책 줄 하나하나를 해석 view(INTERPRET)로 금액으로 → [{role, value, per, why, floor}], level 줄은 rules = 이 줄이 기대는 해석 규칙.
-    role: exact 회사가 정한 금액 · level 정책으로 계산한 연간 금액 · range 현금 총액 범위(value = (하한, 상한)). 최소 주당 금액은 금액이 아니라 바닥이라 estimate 에서.
+    role: exact 회사가 정한 금액 · level 정책으로 계산한 연간 금액(최소 주당 금액도 — 확정·약속한 최소는 estimate 에서 바닥으로도 씀) · range 현금 총액 범위(value = (하한, 상한)).
     floor(값) = 최소 요건이라 단위 맞출 때 올림. 순이익 × 비율이 작년·연간 컨센 DPS 중 큰 값의 SPECIAL_MULT 배 넘으면 일회성 이익이라 뺌
     (컨센은 같은 정책을 보고 낸 숫자라 실적이 진짜 는 해는 통과). 총환원율·총환원 금액은 자사주 포함이라 현금 몫을 곱함 — 그 총환원을 밝힌 공시가 현금·자사주도
     나눠 밝혔고(현금 몫이 그 공시에서 옴) 그해 현금배당 총액도 있으면, 그 현금 총액이 같은 계획의 현금이라 총환원에서 현금을 다시 만들지 않음.
     별도 기준 정책은 별도 순이익 올해 분기 실적 합 ÷ 주식 수(자회사 배당이 상반기에 몰려 ×4/3 하면 과대 — 과거 21건 오차 중앙 3.3% vs 17.5%).
-    분모가 순이익(연결·별도)이 아닌 비율 정책(조정 이익·FCF·배당수입 등 우리가 모르는 분모)은 금액으로 안 바꿈"""
-    pol, sh, prev, eps, out = x["policy"], x["shares"], x["prev_adj"], x["eps"], []
+    분모가 순이익(연결·별도)이 아닌 비율 정책은 금액으로 안 바꿈(조정 이익만 '조정 이익' 해석이 켜진 쪽에서 순이익으로 근사, FCF·배당수입 등은 데이터 없음)"""
+    pol, sh, prev, eps, out = policies(x, view), x["shares"], x["prev_adj"], x["eps"], []
     cap = SPECIAL_MULT * max(prev, x["cons_dps"]["dps"] if x["cons_dps"] else 0)
     share, share_txt = x["share"], x["share_txt"]
     told_cash = any(kind == "cash" and slot == "연간" for kind, slot, _ in pol)
@@ -137,21 +145,26 @@ def policy_levels(x, view):
     src = lambda p: f"{iso(p['date'])} {p['title']}"
     more = lambda p: " 이상" if p["hi"] is None else ""
     for (kind, slot, _), p in pol.items():
+        unsure = ["확정 안 된 정책"] if p.get("strength") in UNSURE else []
         if kind == "dps" and slot == "결산" and p["hi"] and p.get("strength", "확정") == "확정":
             out.append({"role": "exact", "value": p["hi"], "per": "회차", "floor": False, "why": f"{src(p)} 결산 주당 {p['hi']:,.0f}원"})
         elif kind == "dps" and slot == "연간" and p["hi"] and p.get("strength", "확정") == "확정":
             out.append({"role": "exact", "value": p["hi"], "per": "연간", "floor": False, "why": f"{src(p)} {x['fy']}년 주당 {p['hi']:,.0f}원"})
+        elif kind == "dps" and slot == "연간" and p["lo"]:
+            out.append({"role": "level", "value": p["lo"], "floor": True, "rules": unsure, "why": f"{src(p)} 주당 {p['lo']:,.0f}원{more(p)}"})
         elif kind == "cash" and slot == "연간" and sh:
-            out.append({"role": "range", "value": ((p["lo"] or 0) / sh, (p["hi"] or math.inf) / sh), "floor": True,
+            out.append({"role": "range", "value": ((p["lo"] or 0) / sh, (p["hi"] or math.inf) / sh), "floor": True, "rules": unsure,
                         "why": f"{src(p)} {x['fy']} 현금배당 총액 {(p['lo'] or 0) / 1e8:,.0f}억~" + (f"{p['hi'] / 1e8:,.0f}억" if p["hi"] else "") + f" ÷ {sh / 1e8:,.2f}억주"})
-        elif kind in ("payout", "return") and not (kind == "return" and same_plan(p)) and p["lo"] and p["base"] in NET_BASES:
+        elif kind in ("payout", "return") and not (kind == "return" and same_plan(p)) and p["lo"] and (p["base"] in NET_BASES or p["base"] == "조정" and INTERPRET["조정 이익"][view]):
             rate = (p["lo"] + p["hi"]) / 2 if p["hi"] else p["lo"]
-            base, base_txt = ((x["sep_eps"], f"별도 순이익 올해 분기 실적 합 ÷ {sh / 1e8:,.2f}억주") if p["base"] == "별도" and x["sep_eps"]
+            base, base_txt = ((x["sep_eps"], f"별도 순이익 올해 분기 실적 합 ÷ {sh / 1e8:,.2f}억주") if x["sep_eps"] and (p["base"] == "별도" or p["base"] == "조정" and eps <= 0)
                               else (eps, x["eps_txt"]))
             k = 1 if kind == "payout" else share
             if base > 0 and k is not None and rate / 100 * base * k <= cap:
-                out.append({"role": "level", "value": rate / 100 * base * k, "floor": kind == "payout" and p["hi"] is None, "rules": [],
-                            "why": f"{src(p)} {'목표 배당성향' if kind == 'payout' else '총주주환원율'} {rate:g}%{more(p)} × 주당 {base:,.0f}원({base_txt})"
+                out.append({"role": "level", "value": rate / 100 * base * k, "floor": kind == "payout" and p["hi"] is None,
+                            "rules": unsure + (["조정 이익"] if p["base"] == "조정" else []),
+                            "why": f"{src(p)} {'목표 배당성향' if kind == 'payout' else '총주주환원율'} {rate:g}%{more(p)} × 주당 {base:,.0f}원({base_txt}"
+                                   + (", 조정 이익을 순이익으로)" if p["base"] == "조정" else ")")
                                    + ("" if kind == "payout" else f" × 현금 {share:.0%}({share_txt})")})
         elif kind == "budget" and not same_plan(p) and share is not None and sh:
             loose = x["share_src"] != p["src"]   # 현금 비율을 이 공시가 안 밝힘(과거 비율·다른 공시)
@@ -159,7 +172,7 @@ def policy_levels(x, view):
             now = 1 if INTERPRET["배당수입 시점"][view] else p.get("now", 1)
             cash = loose and INTERPRET["현금 몫"][view]
             out.append({"role": "level", "value": p["lo"] * now * (1 if cash else share) / sh, "floor": False,
-                        "rules": [r for r, on in (("배당수입 시점", late), ("현금 몫", loose)) if on],
+                        "rules": unsure + [r for r, on in (("배당수입 시점", late), ("현금 몫", loose)) if on],
                         "why": f"{src(p)} 총주주환원 {p['lo'] / 1e8:,.0f}억원{more(p)}" + (f" × 올해 들어온 몫 {now:.0%}({p['now_txt']})" if now < 1 else " 전부 이번에" if late else "")
                                + (" 전부 현금" if cash else f" × 현금 {share:.0%}({share_txt})") + f" ÷ {sh / 1e8:,.2f}억주"})
     hd = x["high_div"]
@@ -179,25 +192,24 @@ def stated(x, med, got):
     정책 숫자는 최소치라 밸류업·고배당 회사는 작년 DPS 아래로 안 줌(2025: 최소치 그대로 오차 28%, 작년 바닥 14.5%).
     해석(VIEWS)마다 골라 기본보다 큰 공격 값(aggr)과 그 값이 기댄 해석 규칙을 범위로 — 기본 해석으로는 금액이 없고 공격 해석에만 있으면 value None"""
     if x["t"] != "결산배당":
-        q = x["policy"].get(("dps", "분기" if x["t"] == "분기배당" else "중간", ""))
+        q = policies(x, "기본").get(("dps", "분기" if x["t"] == "분기배당" else "중간", ""))
         return q and {"value": q["lo"] / q["adj"], "per": "회차", "grade": "회사정함",
                       "basis": f"{iso(q['date'])} {q['title']} {x['t']} 주당 {q['lo']:,.0f}원" + (" 이상" if q["hi"] is None else "")}
     lvs = {view: policy_levels(x, view) for view in VIEWS}
     exact = next((r for r in lvs["기본"] if r["role"] == "exact"), None)
     if exact:
         return {"value": exact["value"], "per": exact["per"], "grade": "회사정함", "floor": False, "basis": exact["why"]}
-    rng = next((r for r in lvs["기본"] if r["role"] == "range"), None)
 
     def choose(lv):
         """한 해석의 정책 줄들 → 연간 금액 하나 {value, floor, why, rules} 또는 None"""
-        cands = [r for r in lv if r["role"] == "level"]
+        cands, rng = [r for r in lv if r["role"] == "level"], next((r for r in lv if r["role"] == "range"), None)
         if rng:
             c = x["cons_dps"]
             lo, hi = rng["value"]
             want = max(cands + ([{"value": c["dps"], "why": "컨센", "floor": False, "rules": []}] if c else []), key=lambda r: r["value"],
                        default={"value": lo, "why": "", "floor": True, "rules": []})
             v = min(max(want["value"], lo, x["paid"]), hi)
-            return {"value": v, "floor": want["floor"] or v > want["value"], "rules": want["rules"],
+            return {"value": v, "floor": want["floor"] or v > want["value"], "rules": rng["rules"] + want["rules"],
                     "why": rng["why"] + (f" (범위 안 {want['why']} {want['value']:,.0f}원)" if want["why"] and want["value"] > lo else "")}
         if not cands:
             return None
@@ -211,7 +223,7 @@ def stated(x, med, got):
     aggr = {"aggr": bold["value"], "aggr_why": bold["why"], "rules": bold["rules"]} if not base or bold["value"] > base["value"] else {}
     if not base:
         return {"value": None, "per": "연간", "floor": bold["floor"], **aggr}
-    return {"value": base["value"], "per": "연간", "grade": "회사범위" if rng else "정책계산", "floor": base["floor"],
+    return {"value": base["value"], "per": "연간", "grade": "회사범위" if any(r["role"] == "range" for r in lvs["기본"]) else "정책계산", "floor": base["floor"],
             "basis": f"{base['why']} → 연간 {base['value']:,.0f}원", **aggr}
 
 SIGNALS = [(repeat_last, tuple(GROUP)), (consensus_left, tuple(GROUP)), (payout_eps, ("결산배당",)), (earn_up, ("결산배당",)), (stated, tuple(GROUP)),
@@ -264,12 +276,12 @@ def estimate(x, med):
     if final and x["reg_now"]:
         r = x["reg_now"]
         floors.append((int(r["dps"]), f"올해 Q{r['q']} {r['type']} {int(r['dps']):,}원 아래로 안 줌"))
-    mn = x["policy"].get(("dps", "연간", "")) if final else None
+    mn = policies(x, "기본").get(("dps", "연간", "")) if final else None
     if mn and mn["lo"] > x["paid"]:
         floors.append((math.ceil(mn["lo"] - x["paid"]), f"{iso(mn['date'])} 회사가 밝힌 최소 주당 {mn['lo']:,.0f}원 − 올해 이미 정한 {x['paid']:,.0f}원 아래로 안 줌"))
     low, low_why = max(floors)
     st = got.get("stated")
-    aggr = fit(round(this_round(x, st, "aggr")), st["floor"]) if st and "aggr" in st else 0
+    aggr = fit(v, st["floor"]) if st and "aggr" in st and (v := round(this_round(x, st, "aggr"))) > 0 else 0   # 올해 이미 정한 배당이 넘으면 공격 값 없음
     cands = {}
     raws = {k: round(this_round(x, c)) for k, c in got.items() if c and c["value"] is not None}   # 신호가 낸 이번 회차 값 그대로
     for k, c in got.items():
