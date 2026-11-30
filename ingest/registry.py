@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 from core import universe
 from ingest.parsers import dividend as dv, earn_sched as es, capital as cap, corporate as co, kind as kd
-from ingest.feeds import acc_mt, naver_cons, kind_highdiv, kind_dividend, index_pdf, naver_fin, kind_treasury
+from ingest.feeds import acc_mt, naver_cons, kind_highdiv, kind_dividend, index_pdf, naver_fin, kind_treasury, rate
 from ingest import coverage
 
 
@@ -73,6 +73,7 @@ FEEDS = [
     Feed("kind_treasury", "day", kind_treasury.run),
     Feed("kind_highdiv", "day", kind_highdiv.run),
     Feed("kind_dividend", "day", kind_dividend.run),
+    Feed("rates", "day", rate.run),
     Feed("doc_coverage", "pass", lambda: coverage.run(DOCS), after_docs=True),   # 빠뜨린 공시·못 읽은 숫자·정답 묶음 — 공시를 다 받은 뒤
 ]
 

@@ -15,7 +15,7 @@ from derive.dividend.facts import quarter_owner, pattern, cons_of, policy_text
 from derive.dividend.inputs import contexts, view, for_date
 from derive.dividend import predict
 from derive.dividend.date import GRADES, TAGS, END_WORD, FLOAT_FROM, judge, ladder, grade_out
-from derive.dividend.amount import AMOUNT_GRADES, SIGNALS, NAMES, INTERPRET, RANGE, STEPS
+from derive.dividend.amount import AMOUNT_GRADES, SIGNALS, NAMES, INTERPRET, RANGE, STEPS, SPREAD_DETAIL, COMPARE
 
 FILED_DAYS = 90   # 공시 회차는 최근 접수분만 (지난 회차는 companies 이력)
 
@@ -76,7 +76,6 @@ def build():
     med = predict.learn(ctxs, today)
 
     companies, rows = {}, []
-    spreads = {c["code"]: c["spreads"] for c in ctxs}
     for c in ctxs:
         if not c["name"] and not c["charter"]:
             continue
@@ -116,7 +115,6 @@ def build():
         month = [d for d in exps if d >= r["ex_date"]]
         r["after_expiry"] = f"{int(after[-1][5:7])}월 만기 후" if after else ""
         r["ex_month"] = f"{month[0][:7]}물" if month else ""
-        r["spread"] = spreads.get(r["code"], {}).get(month[0][:7].replace("-", ""), {}) if month else {}   # 근월물 − 배당락이 든 원월물 스프레드
         amt = r.get("per_share")
         if r["kind"] == "est":
             money = f"(예상 {_won(amt)}원)" if amt else "(예상 미정)"
@@ -133,7 +131,8 @@ def build():
     payload = {"generated_at": stamp(), "today": today,
                "tags": TAGS, "amount_grades": AMOUNT_GRADES,
                "amount_logic": {"signals": [{"name": NAMES[s.__name__], "types": types} for s, types in SIGNALS], "interpret": {k: v["desc"].format(**v) for k, v in INTERPRET.items()},
-                                "range": RANGE, "steps": STEPS},
+                                "range": RANGE, "steps": STEPS, "detail": SPREAD_DETAIL,
+                                "compare": {k: NAMES[k] for k in COMPARE}},
                "grades": {k: {**g, **{f: g[f].format(end="기말") for f in ("label", "desc", "rule")}} for k, g in GRADES.items()}, "next_expiry": nxt,
                "today_ids": [r["id"] for r in rows if r["kind"] == "div" and r.get("rcept_dt") == ymd(today)],
                "upcoming_ids": [r["id"] for r in rows if r["kind"] == "div" and today < r["ex_date"] and (not nxt or r["ex_date"] <= nxt)],

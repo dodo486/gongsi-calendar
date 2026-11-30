@@ -8,7 +8,8 @@ for_date(ctx, t, fy, q) · for_amount(ctx, t, fy, rec, today) → {"v": 계산�
   금액 재료가 있음이 아니거나 회사 정책이 아직 사람 확인 전이면 확인 목록(review)에 오른다."""
 import datetime
 from core.paths import load_json, DIV_POLICY_PATH, DIV_CHECKED_PATH, DART_VIEW
-from core.krx_cal import to_date, iso
+from core.krx_cal import to_date, iso, t_minus
+from core.expiries import expiry_of
 from derive.dividend import facts, law
 from derive.dividend.facts import (GROUP, SEASON_DAYS, TREASURY_FROM, share_factor, paid, annual_dps, final_of, last_annual, shares, cons_of, eps_of, owner_ni,
                                    debt_ratio, high_div, nf, quarter_end, said_bases, _base, policy_sig, fact_of, policy_text, spiked)
@@ -94,6 +95,7 @@ def view(ctx, cut):
     v["share_counts"] = {d: x for d, x in ctx["share_counts"].items() if x["dt"] < cut}
     v["years"] = {fy: d for fy, d in ctx["years"].items() if ctx["years_known"][fy] < cut}
     v["subs"] = {k: {**s, "rounds": [r for r in s["rounds"] if r["decided"] < cut], "cash": [q for q in s["cash"] if q["said"][0][0] < cut]} for k, s in ctx["subs"].items()}
+    v["spreads"] = {k: q for k, q in ctx["spreads"].items() if to_date(q["date"]) < cut}
     return v
 
 def samples(ctxs):
@@ -230,6 +232,19 @@ def for_amount(ctx, t, fy, rec, today):
     p, p_txt = paid(ctx, fy)
     known_p, p = p is not None, p or 0
     rounds = [{**r, "adj": share_factor(ctx["splits"], r["record"], rec)} for r in ctx["rounds"]]
+    ex_of = lambda record: to_date(t_minus(iso(record), 1))
+    exp = lambda ym: expiry_of(int(ym[:4]), int(ym[4:]))
+    ex = ex_of(rec)
+    code, sq = next(((c, q) for c, q in ctx["spreads"].items() if exp(q["near"]) < ex <= exp(q["far"]) and q["spot"] and q["rate"] is not None),
+                    (None, None))   # 배당락이 두 만기 사이인 스프레드 — 그 구간 배당이 스프레드에 들어감
+    spread = None
+    if sq:
+        qt, day = sq["quote"], to_date(sq["date"])
+        price, how = (qt["price"], "체결가") if qt.get("volume") else ((qt["bid"] + qt["ask"]) / 2, "호가 중간")
+        spread = {"code": code, "near": sq["near"], "far": sq["far"], "date": sq["date"], "at": sq["at"], "volume": qt.get("volume") or 0,
+                  "price": price, "how": how, "spot": sq["spot"], "rate": sq["rate"], "rate_day": sq["rate_day"],
+                  "days_near": (exp(sq["near"]) - day).days, "days_far": (exp(sq["far"]) - day).days, "days_ex": (ex - day).days,
+                  "others": sum(int(r["dps"]) for r in rounds if r["dps"] and r["record"] != rec and exp(sq["near"]) < ex_of(r["record"]) <= exp(sq["far"]))}
     regular = [r for r in rounds if r["dps"] and not r["special"]]
     now_reg = [r for r in regular if r["fy"] == fy and r["type"] != "결산배당"]
     reg_last = next((r for r in reversed(regular) if r["type"] == t), None)
@@ -256,7 +271,7 @@ def for_amount(ctx, t, fy, rec, today):
          "valueup": bool(plans), "debt": debt, "asof": today,
          "high_div": hd, "ni_now": eps * sh,
          "div_last": ctx["years"].get(fy - 1, {}).get("total"), "div_base": ctx["years"].get(law.BASE_YEAR, {}).get("total"),   # 이익배당금액 — KIND 총배당금액
-         "evidence": evidence(ctx, fy)}
+         "evidence": evidence(ctx, fy), "spread": spread}
     fixed = {item: val for (f, item), val in ctx["overrides"].items() if f == fy}
     for item, val in fixed.items():   # 사람이 확인 목록에서 고친 값이 자동 값을 대신함
         for k in OVERRIDE[item]:
@@ -280,6 +295,8 @@ def for_amount(ctx, t, fy, rec, today):
         row(f"고배당기업({fy - 1})", (f"해당 · 배당성향 {hd['payout']:g}% · 이익배당 증가 {hd['growth']:g}%" + (f" · 이익배당금액 {v['div_last'] / 1e8:,.0f}억" if v["div_last"] else ""))
             if hd else "목록에 없음", "있음", f"KIND 고배당기업 현황 · {DART_VIEW}{hd['rcept_no']}" if hd else "KIND 고배당기업 현황"),
         row("부채비율", f"{debt:.0%}" if debt is not None else "", "있음" if debt is not None else "안 함" if eps > 0 else "모름", debt_txt),
+        row("스프레드 시세", f"{spread['near'][2:]}-{spread['far'][2:]} {spread['how']} {spread['price']:,.0f}원 · 거래 {spread['volume']:,.0f}계약 · 기초자산 {spread['spot']:,.0f}원 · 금리 {spread['rate']:g}%"
+            if spread else "", "있음" if spread else "없음", f"시세 허브 {spread['date']} {spread['at']} · 금리 고시 {spread['rate_day']}" if spread else "배당락이 두 만기 사이인 스프레드 시세 없음"),
         row("연간 컨센 DPS", f"{c_dps['dps']:,.0f}원" if c_dps else "", "있음" if c_dps else "없음", f"네이버 {iso(c_dps['date'])}" if c_dps else "네이버"),
         row("컨센 기관 수", f"{v['cons_n']}곳" if cons else "", "있음" if cons else "없음", f"네이버 기업분석 {cons['기준일']}" if cons else "네이버 기업분석"),
     ]

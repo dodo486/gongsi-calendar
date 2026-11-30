@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """배당 사실 — 저장소 → 종목별 사실(공시 회차·분할·정관 이력·주총·예고·실적발표 예정·회사 말·연간 배당(KIND)·재무제표). 공시 원문 그대로, 사람 판정·추정 없음"""
 import re, datetime, calendar, statistics
-from core import store, universe
+from core import store, universe, futures
 from core.krx_cal import to_date, iso, ymd, days_ago, days_between
 from derive import earn_sched
 
@@ -259,10 +259,11 @@ def contexts():
     for e in earn_sched.collect(watch=stocks):
         earn.setdefault(e["code"], []).append(e)
     since = to_date(min((e["rcept_dt"] for e in store.load("decision").values()), default="99991231"))
-    sq = store.load("spread_quotes")
-    spreads = {}   # 종목: {원월물 YYYYMM: 가장 최근 날의 스프레드 시세} — ingest/feeds/spread
-    for code, q in (sq[max(sq)] if sq else {}).items():
-        spreads.setdefault(q["underlying"], {})[q["far"]] = {**q, "code": code, "date": max(sq)}
+    sq, rates = store.load("spread_quotes"), store.load("rates")
+    spreads, day = {}, max(sq, default=None)   # 종목: {스프레드 코드: 가장 최근 날의 시세 + 그날까지 고시된 금리} — ingest/feeds/spread·rate
+    rate_day = max((d for d in rates if d <= day and futures.RATE in rates[d]), default=None) if day else None
+    for code, q in (sq[day] if day else {}).items():
+        spreads.setdefault(q["underlying"], {})[code] = {**q, "date": day, "rate": rates[rate_day][futures.RATE] if rate_day else None, "rate_day": rate_day}
     out = []
     for s in sorted(stocks):
         c, ys = context(s, by.get(s, []), pol.get(s), acc.get(s), agm_records.get(s)), kd.get(s, {})

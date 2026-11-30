@@ -42,6 +42,8 @@ def spoil(ctx, cut):
     s["buybacks"] = ctx["buybacks"] + [{"year": cut.year, "known": cut, "amount": 10 ** 15}]
     s["splits"] = ctx["splits"] + [{"date": cut, "effective": cut + datetime.timedelta(days=1), "factor": 10.0}]
     s["charter_since"] = {**{g: cut for g in GROUP.values()}, **ctx["charter_since"]}
+    s["spreads"] = {k: {**q, "quote": bad(q["quote"], ("price", "bid", "ask")), "spot": q["spot"] and q["spot"] * BAD} if later(to_date(q["date"])) else q
+                    for k, q in ctx["spreads"].items()}
     s["subs"] = {k: {**x, "rounds": [{**r, "total": r["total"] * BAD} if later(r["decided"]) else r for r in x["rounds"]],
                      "cash": [{**q, "lo": q["lo"] * BAD} if all(later(d) for d, _ in q["said"]) else q for q in x["cash"]]} for k, x in ctx["subs"].items()}
     return s
