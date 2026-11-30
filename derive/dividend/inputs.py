@@ -235,13 +235,13 @@ def for_amount(ctx, t, fy, rec, today):
     ex_of = lambda record: to_date(t_minus(iso(record), 1))
     exp = lambda ym: expiry_of(int(ym[:4]), int(ym[4:]))
     ex = ex_of(rec)
-    ex_month = next(f"{y}{m:02d}" for y, m in ((ex.year, ex.month), (ex.year + ex.month // 12, ex.month % 12 + 1)) if expiry_of(y, m) >= ex)   # 배당락 월물 = 배당락일 뒤 첫 만기
-    code, sq = next(((c, q) for c, q in ctx["spreads"].items() if q["far"] == ex_month and exp(q["near"]) < ex and q["spot"] and q["rate"] is not None),
-                    (None, None))   # 차월물 = 배당락 월물, 근월물 만기는 배당락일 전 — 이번 배당이 차월물에만 들어감
+    code, sq = next(((c, q) for c, q in ctx["spreads"].items() if exp(q["near"]) < ex <= exp(q["far"]) and q["spot"] and q["rate"] is not None),
+                    (None, None))   # 차월물 − 근월물 스프레드, 배당락일이 두 만기 사이일 때 — 이번 배당이 차월물에만 들어감
+    qt = sq["quote"] if sq else {}
+    price, how = (qt["price"], "체결가") if qt.get("volume") else ((qt["bid"] + qt["ask"]) / 2, "호가 중간") if qt.get("bid_qty") and qt.get("ask_qty") else (None, "")
     spread = None
-    if sq:
-        qt, day = sq["quote"], to_date(sq["date"])
-        price, how = (qt["price"], "체결가") if qt.get("volume") else ((qt["bid"] + qt["ask"]) / 2, "호가 중간")
+    if price is not None:
+        day = to_date(sq["date"])
         spread = {"code": code, "near": sq["near"], "far": sq["far"], "date": sq["date"], "at": sq["at"], "volume": qt.get("volume") or 0,
                   "price": price, "how": how, "spot": sq["spot"], "rate": sq["rate"], "rate_day": sq["rate_day"],
                   "days_near": (exp(sq["near"]) - day).days, "days_far": (exp(sq["far"]) - day).days, "days_ex": (ex - day).days,
@@ -297,7 +297,8 @@ def for_amount(ctx, t, fy, rec, today):
             if hd else "목록에 없음", "있음", f"KIND 고배당기업 현황 · {DART_VIEW}{hd['rcept_no']}" if hd else "KIND 고배당기업 현황"),
         row("부채비율", f"{debt:.0%}" if debt is not None else "", "있음" if debt is not None else "안 함" if eps > 0 else "모름", debt_txt),
         row("스프레드 시세", f"{spread['near'][2:]}-{spread['far'][2:]} {spread['how']} {spread['price']:,.0f}원 · 거래 {spread['volume']:,.0f}계약 · 기초자산 {spread['spot']:,.0f}원 · 금리 {spread['rate']:g}%"
-            if spread else "", "있음" if spread else "없음", f"시세 허브 {spread['date']} {spread['at']} · 금리 고시 {spread['rate_day']}" if spread else "배당락이 두 만기 사이인 스프레드 시세 없음"),
+            if spread else "", "있음" if spread else "없음", f"시세 허브 {spread['date']} {spread['at']} · 금리 고시 {spread['rate_day']}" if spread
+            else "배당락일이 근월물·차월물 만기 사이가 아님" if not sq else "차월물 − 근월물 스프레드에 오늘 체결·양쪽 호가 없음"),
         row("연간 컨센 DPS", f"{c_dps['dps']:,.0f}원" if c_dps else "", "있음" if c_dps else "없음", f"네이버 {iso(c_dps['date'])}" if c_dps else "네이버"),
         row("컨센 기관 수", f"{v['cons_n']}곳" if cons else "", "있음" if cons else "없음", f"네이버 기업분석 {cons['기준일']}" if cons else "네이버 기업분석"),
     ]
