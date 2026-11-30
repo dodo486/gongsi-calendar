@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """배당 검증 — 두 가지 성적. 과거 재현: 과거 회차마다 공시 직전 사실(view)로 같은 추정을 돌려 날짜·구분·금액(분기·중간) 적중률,
-금액은 장부와 같은 고르기(amount.pick)로 신호 값에서 고른다. 앞으로 채점: 결산 금액은 과거 컨센 이력이 없어 재현 대신 매일 장부의 예상 회차를
+금액은 장부와 같은 추정(predict.one)이 고른 값. 앞으로 채점: 결산 금액은 과거 컨센 이력이 없어 재현 대신 매일 장부의 예상 회차를
 store div_pred 에 쌓고(바뀐 날만), 실제 배당결정이 나온 회차마다 결정 직전 마지막 예상과 비교 — 우리 최종·컨센·신호마다 오차, 무리별 요약.
-store div_pred = {날짜: {"종목|배당종류|사업연도|분기": {per_share, pick, route, signals{신호: 원}, cons_n, high_div, policy}}}. 설계 정본 docs/배당예측-워크플로우.md §5
+store div_pred = {날짜: {"종목|배당종류|사업연도|분기": {per_share, pick, route, signals{신호: 원}, rules 범위가 기댄 해석 규칙, cons_n, high_div, policy}}}. 설계 정본 docs/배당예측-워크플로우.md §5
 
   python -m derive.dividend.verify   → data/out/div_verify.json
 """
@@ -14,7 +14,6 @@ from derive.dividend.facts import quarter_end, GROUP
 from derive.dividend.inputs import contexts, view
 from derive.dividend import predict
 from derive.dividend.date import GRADES
-from derive.dividend import amount
 
 LEAK_YEARS = 5   # 미래 오염 시험 — 최근 이만큼 해의 6월 초(분기·중간)·12월 초(결산)
 BAD = 1000
@@ -78,7 +77,7 @@ def forward():
         snap[f"{r['code']}|{r['div_type']}|{r['fy']}|{r['q']}"] = {
             "per_share": int(r["per_share"]), "pick": r.get("amount_pick", ""), "route": r.get("amount_route", ""),
             "signals": {**{s["signal"]: s["value"] for s in r.get("amount_signals", [])}, **{f"범위 {k}": v for k, v in r.get("amount_range", {}).items()}},
-            "cons_n": int((inp.get("컨센 기관 수") or "0곳").rstrip("곳") or 0),
+            "rules": r.get("amount_rules", []), "cons_n": int((inp.get("컨센 기관 수") or "0곳").rstrip("곳") or 0),
             "high_div": any(k.startswith("고배당기업") and v.startswith("해당") for k, v in inp.items()),
             "policy": "회사 정책" in inp}
     if snap and (not log or log[max(log)] != snap):
@@ -107,6 +106,8 @@ def forward():
              "배당 종류별": by(lambda x: x["key"].split("|")[1]),
              "컨센 기관 수별": by(lambda x: "0곳" if not x["cons_n"] else "1~2곳" if x["cons_n"] < 3 else "3곳+"),
              "고른 경로별": by(lambda x: x["route"].split(" —")[0]), "고배당기업": by(lambda x: x["high_div"]), "회사 정책": by(lambda x: x["policy"]),
+             "해석 규칙별": {rule: {v: hits([x["sig_err"][f"범위 {v}"] for x in rows if rule in x.get("rules", [])]) for v in ("기본", "공격")}
+                         for rule in sorted({r for x in rows for r in x.get("rules", [])})},
              "신호별": {s: hits([x["sig_err"][s] for x in rows if s in x["sig_err"]]) for s in sorted({s for x in rows for s in x["sig_err"]})}}, rows)
 
 def verify():
@@ -138,13 +139,9 @@ def verify():
                          "err_alt": {k: abs((to_date(x) - r["record"]).days) for k, x in p["alt"].items()},
                          "month_ok": month(pex) == month(aex), "cond": p["cond"],
                          "actual_dps": int(r["dps"]) if r["dps"] else None,
-                         "actual_special": r["special"], "sig_dps": {c["signal"]: c["value"] for c in p["amount_signals"]},
+                         "actual_special": r["special"], "sig_dps": {c["signal"]: c["value"] for c in p["amount_signals"]}, "pred_dps": int(p["per_share"]) if p["per_share"] else None,
                          "charter": (c["charter"].get(GROUP[r["type"]]) or {}).get("v", ""),
                          "prev_fixed": next((x["fixed"] for x in reversed(v["rounds"]) if x["type"] == r["type"]), None)})
-    for x in rows:
-        if "sig_dps" in x:
-            k = amount.pick(x["sig_dps"])
-            x["pred_dps"] = x["sig_dps"][k] if k else None
     judged = [x for x in rows if x["pred"] in ("고정", "유동")]
     ok = [x for x in judged if (x["pred"] == "고정") == x["actual_fixed"]]
     flo = [x for x in rows if x["pred"] == "유동" and not x["actual_fixed"]]

@@ -19,8 +19,8 @@ def one(ctx, t, fy, q, today, med):
     p, miss = date.predict(d["v"], today, med["date"])
     if miss:
         return None, miss
-    a = inputs.for_amount(ctx, fy, q, to_date(p["record_date"]), today)
-    return {**p, "date_inputs": d["table"], **amount.estimate(a["v"], t, med["amount"]), "amount_inputs": a["table"]}, None
+    a = inputs.for_amount(ctx, t, fy, to_date(p["record_date"]), today)
+    return {**p, "date_inputs": d["table"], **amount.estimate(a["v"], med["amount"]), "amount_inputs": a["table"]}, None
 
 def upcoming(ctx, today, med):
     """앞으로 올 배당 건 — 과거 회차가 맡은 분기마다, 그리고 결산 회차가 없어도 그 사업연도 결산 근거(작년 결산·회사 정책·컨센 DPS)가 있으면 결산.

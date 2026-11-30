@@ -169,7 +169,7 @@ const GRADE_LOOK = {   // 날짜 구분(장부 grades 키)마다 캘린더 표�
   "사례없음": {buy:"background:transparent;border:1.5px dashed #eab308;color:#fde047;font-weight:600", ex:"background:transparent;border:1.5px dashed #eab308;color:#fde047;font-weight:600", xl:"EDEDED"},
   "근거약함": {buy:"background:transparent;border:1.5px dotted #a3a3a3;color:#d4d4d4;font-weight:600", ex:"background:transparent;border:1.5px dotted #a3a3a3;color:#d4d4d4;font-weight:600", xl:"D9D9D9"}
 };
-const AMOUNT_XL = {"공시":"F8CBAD", "회사정함":"FFD966", "정책계산":"FFE699", "시장추정":"FFF2CC", "과거패턴":"FFF2CC", "근거약함":"EDEDED", "없음":"D9D9D9"};   // 금액 구분(장부 amount_grades 키)마다 엑셀 칸 색
+const AMOUNT_XL = {"공시":"F8CBAD", "회사정함":"FFD966", "회사범위":"FFE699", "정책계산":"FFE699", "시장추정":"FFF2CC", "과거패턴":"FFF2CC", "근거약함":"EDEDED", "없음":"D9D9D9"};   // 금액 구분(장부 amount_grades 키)마다 엑셀 칸 색
 
 let _divUp = [], _divSort = {key:"ex", dir:1};   // 기본: 배당락일 오름차순(가까운 날 먼저)
 function divRowsHtml(){                 // 정렬 상태(_divSort) 반영해 배당락 표 행 생성

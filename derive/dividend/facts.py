@@ -215,17 +215,6 @@ def pattern(owner):
         by_t.setdefault(owner[q], []).append(f"Q{q}")
     return " + ".join(f"{t} {'·'.join(qs)}" for t, qs in by_t.items()) + f" (연 {len(owner)}회)"
 
-def year_steps(ctx):
-    """분기배당 새해 인상 — [(사업연도, 그해 첫 분기배당 ÷ 작년 마지막 분기배당)] (특별배당 회차 빼고, 분할·병합 보정)"""
-    q = [r for r in ctx["rounds"] if r["type"] == "분기배당" and r["dps"] and not r["special"]]
-    out = []
-    for r in q:
-        first = min((x for x in q if x["fy"] == r["fy"]), key=lambda x: x["q"])
-        last = max((x for x in q if x["fy"] == r["fy"] - 1), key=lambda x: x["q"], default=None)
-        if r is first and last:
-            out.append((r["fy"], int(r["dps"]) * share_factor(ctx["splits"], last["record"], r["record"]) / int(last["dps"])))
-    return out
-
 def contexts():
     """저장소 → 배당 대상 종목마다 사실 묶음"""
     stocks = universe.div()
