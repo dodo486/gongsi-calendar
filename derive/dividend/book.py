@@ -156,11 +156,13 @@ def build():
     rows.sort(key=lambda r: (r["ex_date"], r["name"]))
     items = list(dict.fromkeys(x["item"] for r in rows for x in r.get("amount_inputs", [])))   # 재료표 항목 — 처음 나온 순서
     book_view = VIEWS[0]   # 장부 금액 = 기본 해석 — 주당배당금 칸과 같아 따로 안 냄, 범위 끝은 기본과 다를 때만 값
+    sig_col = lambda k: f"{NAMES[k]}(원)"   # 신호 값 칸 이름
+    picked = {r.get("amount_pick") for r in rows}   # 어느 회차에서든 주당배당금으로 골린 신호 — 그 값 칸은 처음부터 켜 둠(칠한 칸이 보이게)
     xl = XL_BASE + [(f"우리 {k}(원)", "비교", d + f" — {book_view}(주당배당금)과 같으면 빈칸", True, None, 12,
                      lambda r, k=k: "" if (g := r.get("amount_range", {})).get(k) == g.get(book_view) else g.get(k, ""))
                     for k, d in RANGE.items() if k != book_view] \
         + [f for s, types in SIGNALS for k in (s.__name__,) for f in (
-            (f"{NAMES[k]}(원)", "신호", f"{NAMES[k]} 신호({'·'.join(types)})가 낸 이번 회차 금액 그대로(우리 단위 맞추기·바닥 전)", k in COMPARE, None, 12,
+            (sig_col(k), "신호", f"{NAMES[k]} 신호({'·'.join(types)})가 낸 이번 회차 금액 그대로(우리 단위 맞추기·바닥 전) — 주당배당금으로 고른 신호면 칸을 칠함", k in COMPARE or k in picked, None, 12,
              lambda r, k=k: r.get("amount_raw", {}).get(k, "")),
             (f"{NAMES[k]} 근거", "신호", f"{NAMES[k]} 신호가 그 값을 낸 경우와 계산", k in COMPARE, None, 30,
              lambda r, k=k: next((c["basis"] for c in r.get("amount_signals", []) if c["signal"] == k), "")))] \
@@ -170,6 +172,7 @@ def build():
            for i in items]
     for r in rows:
         r["xl"] = {name: get(r) for name, *_, get in xl}
+        r["xl_pick"] = sig_col(r["amount_pick"]) if r.get("amount_pick") else ""   # 주당배당금으로 고른 신호 칸 — 엑셀이 칠함
 
     today = today.isoformat()
     nxt = next((d for d in exps if d > today), "")
