@@ -162,7 +162,7 @@ def build():
                      lambda r, k=k: "" if (g := r.get("amount_range", {})).get(k) == g.get(book_view) else g.get(k, ""))
                     for k, d in RANGE.items() if k != book_view] \
         + [f for s, types in SIGNALS for k in (s.__name__,) for f in (
-            (sig_col(k), "신호", f"{NAMES[k]} 신호({'·'.join(types)})가 낸 이번 회차 금액 그대로(우리 단위 맞추기·바닥 전) — 주당배당금으로 고른 신호면 칸을 칠함", k in COMPARE or k in picked, None, 12,
+            (sig_col(k), "신호", f"{NAMES[k]} 신호({'·'.join(types)})가 낸 이번 회차 금액 그대로(우리 단위 맞추기·바닥 전) — 주당배당금으로 고른 신호와 그와 같은 값을 낸 신호는 칸을 칠함", k in COMPARE or k in picked, None, 12,
              lambda r, k=k: r.get("amount_raw", {}).get(k, "")),
             (f"{NAMES[k]} 근거", "신호", f"{NAMES[k]} 신호가 그 값을 낸 경우와 계산", k in COMPARE, None, 30,
              lambda r, k=k: next((c["basis"] for c in r.get("amount_signals", []) if c["signal"] == k), "")))] \
@@ -172,7 +172,8 @@ def build():
            for i in items]
     for r in rows:
         r["xl"] = {name: get(r) for name, *_, get in xl}
-        r["xl_pick"] = sig_col(r["amount_pick"]) if r.get("amount_pick") else ""   # 주당배당금으로 고른 신호 칸 — 엑셀이 칠함
+        v = r["xl"][sig_col(r["amount_pick"])] if r.get("amount_pick") else ""
+        r["xl_pick"] = [sig_col(s.__name__) for s, _ in SIGNALS if v != "" and r["xl"][sig_col(s.__name__)] == v]   # 고른 신호 칸 + 같은 값을 낸 신호 칸 — 엑셀이 칠함
 
     today = today.isoformat()
     nxt = next((d for d in exps if d > today), "")
