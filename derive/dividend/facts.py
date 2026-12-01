@@ -362,10 +362,11 @@ def final_of(ctx, fy):
     return round(y["dps"] - p) if y.get("dps") and p is not None and y["dps"] > p else None
 
 def shares(ctx, rec):
-    """기준일 rec 의 배당대상주식수(자사주 빠짐, 보통+종류) → (주, 쓴 원천) — 기준점 = 최근 배당결정(배당금총액 ÷ 주당)과 KIND 연간 총배당금액 ÷ 주당 중 더 최근 것,
+    """기준일 rec 의 배당대상주식수(자사주 빠짐, 보통+종류) → (주, 쓴 원천) — 기준점 = 최근 배당결정(배당금총액 ÷ 주당 — 총액은 결정일 주식 수로 셈이라
+    결정이 기준일보다 앞선 선진화 회차는 결정일 기준)과 KIND 연간 총배당금액 ÷ 주당 중 더 최근 것,
     그 뒤 분할·병합·주식배당 배수, 그 뒤 rec 까지 자사주 변동(KIND 신고마다 체결된 수량은 체결일, 남은 신고 수량은 기간 끝 — 취득 −·처분 +). 소각은 이미 빠진 주식이라 안 봄. 모르면 0"""
     last = next((r for r in reversed(ctx["rounds"]) if r["total"] and r["dps"] and int(r["dps"])), None)
-    known = ([(last["record"], last["total"] / int(last["dps"]), f"{iso(last['decided'])} 배당결정 총액 {last['total'] / 1e8:,.0f}억 ÷ 주당 {int(last['dps']):,}원")] if last else [])         + [(d, x["n"], f"{iso(d)} 결산 총배당금액 ÷ 주당(KIND 배당정보)") for d, x in ctx["share_counts"].items()]
+    known = ([(min(d for d in (last["record"], last["decided"]) if d), last["total"] / int(last["dps"]), f"{iso(last['decided'])} 배당결정 총액 {last['total'] / 1e8:,.0f}억 ÷ 주당 {int(last['dps']):,}원")] if last else [])         + [(d, x["n"], f"{iso(d)} 결산 총배당금액 ÷ 주당(KIND 배당정보)") for d, x in ctx["share_counts"].items()]
     if not known:
         return 0, ""
     d, n, src = max(known, key=lambda k: k[0])
