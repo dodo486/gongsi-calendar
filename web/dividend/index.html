@@ -552,11 +552,11 @@ function showDetail(e){
 
 // ── 엑셀: 보고 있는 달 1일부터 이후 배당 전부 (장부 그대로, 검색·시장 필터 반영) ──
 const XL_KEY = "div.xlsx";   // {on: 고른 엑셀 칸 이름들, all: 그때 있던 칸 이름들} — 이 브라우저에만
-function xlChosen(){   // 고른 칸 + 고를 때 없던 새 칸은 장부 기본(on)
+function xlChosen(){   // 고른 칸 + 고를 때 없던 새 칸(켬)
   let s = null;
   try{ s = JSON.parse(localStorage.getItem(XL_KEY) || "null"); }catch(_){}
   const on = new Set(s?.on || []), all = new Set(s?.all || []);
-  return new Set(BOOK.fields.filter(f=> all.has(f.name) ? on.has(f.name) : f.on).map(f=> f.name));
+  return new Set(BOOK.fields.filter(f=> !all.has(f.name) || on.has(f.name)).map(f=> f.name));
 }
 function openXlsxPicker(){   // 엑셀 칸 고르기 — 칸 목록은 장부(BOOK.fields)
   document.getElementById("xlsxPick")?.remove();
@@ -568,7 +568,7 @@ function openXlsxPicker(){   // 엑셀 칸 고르기 — 칸 목록은 장부(BO
     <div style="margin:8px 0 2px;font-weight:600"><label><input type="checkbox" data-g="${esc(g)}"> ${esc(g)}</label></div>` +
     BOOK.fields.filter(f=> f.group === g).map(f=> `<label title="${esc(f.desc)}" style="display:block;margin-left:18px;color:var(--muted)">
       <input type="checkbox" data-f="${esc(f.name)}"${chosen.has(f.name) ? " checked" : ""}> <span style="color:var(--text)">${esc(f.name)}</span></label>`).join("")).join("") +
-    `<div style="margin-top:12px;display:flex;gap:6px"><span class="chip xlsx" id="xlGo">엑셀 받기</span><span class="chip" id="xlReset">처음 칸으로</span><span class="chip" id="xlClose">닫기</span></div>`;
+    `<div style="margin-top:12px;display:flex;gap:6px"><span class="chip xlsx" id="xlGo">엑셀 받기</span><span class="chip" id="xlReset">전부 켜기</span><span class="chip" id="xlClose">닫기</span></div>`;
   document.body.appendChild(box);
   const boxes = [...box.querySelectorAll("input[data-f]")];
   const sync = ()=> box.querySelectorAll("input[data-g]").forEach(gx=> {
@@ -581,7 +581,7 @@ function openXlsxPicker(){   // 엑셀 칸 고르기 — 칸 목록은 장부(BO
     boxes.filter(x=> BOOK.fields.find(f=> f.name === x.dataset.f).group === gx.dataset.g).forEach(x=> { x.checked = gx.checked; });
     save();
   }));
-  box.querySelector("#xlReset").addEventListener("click", ()=> { boxes.forEach(x=> { x.checked = BOOK.fields.find(f=> f.name === x.dataset.f).on; }); save(); });
+  box.querySelector("#xlReset").addEventListener("click", ()=> { boxes.forEach(x=> { x.checked = true; }); save(); });
   box.querySelector("#xlClose").addEventListener("click", ()=> box.remove());
   box.querySelector("#xlGo").addEventListener("click", ()=> { const pick = new Set(boxes.filter(x=> x.checked).map(x=> x.dataset.f)); box.remove(); exportXlsx(pick); });
   sync();
@@ -628,32 +628,21 @@ function exportXlsx(pick){
   picked.forEach((e, i)=> fields.forEach((f, C)=> memo(ws, i + 1, C, (e.xl_memo || {})[f.name])));   // 값 메모 = 그 값이 나온 이유(장부 xl_memo)
   ws["!cols"] = fields.map(f=> ({wch: f.width}));
   ws["!autofilter"] = {ref: ws["!ref"]};
-  const S = BOOK.summary;   // 요약 탭 — 한 줄에 판단, 근거는 셀 메모(장부 xs = [값, 메모])
-  const ss0 = XLSX.utils.aoa_to_sheet([S.map(f=> f.name), ...picked.map(e=> S.map(f=> (e.xs || {})[f.name]?.[0] ?? ""))]);
-  paint(ss0, (R, C)=> R===0 ? headOf(S[C]) : S[C].color ? {...CELL, ...COLOR[S[C].color](picked[R-1]), font:{bold:true}} : CELL);
-  S.forEach((f, C)=> memo(ss0, 0, C, f.desc));
-  picked.forEach((e, i)=> S.forEach((f, C)=> memo(ss0, i + 1, C, (e.xs || {})[f.name]?.[1])));
-  ss0["!cols"] = S.map(f=> ({wch: f.width}));
-  ss0["!autofilter"] = {ref: ss0["!ref"]};
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ss0, "요약");
-  XLSX.utils.book_append_sheet(wb, ws, "상세");
+  XLSX.utils.book_append_sheet(wb, ws, "배당");
   // 설명 탭 — 구분·칸 뜻. 장부의 구분 표를 그대로 씀
   const guide = [
     ["태그", "뜻 — 날짜 구분·금액 구분 이름 앞 [ ] 는 얼마나 확실한지"],
     ...Object.entries(BOOK.tags).map(([t, d])=> [`[${t}]`, d]),
     [],
-    ["날짜 구분 칸 색", "뜻 — 날짜 구분 칸에 그 회차의 날짜 구분, 근거 칸에 공시 링크 또는 '예상 기준일 날짜 — 그 날짜를 잡은 이유'. 색은 날짜가 얼마나 확실한지"],
+    ["날짜 구분 칸 색", "뜻 — 날짜 구분 칸에 그 회차의 날짜 구분, 메모에 공시 링크 또는 '예상 기준일 날짜 — 그 날짜를 잡은 이유'. 색은 날짜가 얼마나 확실한지"],
     ...Object.entries(G).map(([k, g])=> [g.label, g.desc, k]),
     [],
-    ["금액 구분 칸 색", "뜻 — 금액 구분 칸에 그 금액을 무엇으로 구했나, 금액 근거 칸에 근거 문장. 색은 금액이 얼마나 확실한지"],
+    ["금액 구분 칸 색", "뜻 — 금액 구분 칸에 그 숫자를 누가 냈나, 주당배당금 메모에 근거 문장. 색은 금액이 얼마나 확실한지"],
     ...Object.entries(A).map(([k, g])=> [g.label, g.desc, "금액:" + k]),
     ["※ 기말", "결산배당은 결산기말, 분기배당은 분기말, 중간배당은 반기말 — 구분 칸에는 그 배당종류의 말로 적힘"],
     [],
-    ["칸", "뜻 — 요약 탭 (빨간 삼각형 칸에 마우스를 올리면 근거 메모)"],
-    ...S.map(f=> [f.name, f.desc]),
-    [],
-    ["칸", "뜻 — 상세 탭"],
+    ["칸", "뜻 — 빨간 삼각형 칸에 마우스를 올리면 근거 메모"],
     ["노란 칸", "그 회차 주당배당금으로 고른 신호와, 그와 같은 값을 낸 신호(신호 묶음 칸)"],
     ...fields.filter(f=> f.desc).map(f=> [f.name, f.desc]),
     ["참고 공시 탭", "이 목록 종목들에 대해 배당 산출이 읽은 DART 공시 전부(2년치)와 정기보고서 배당 표 — 공시마다 읽어 낸 내용과 원문 링크"],

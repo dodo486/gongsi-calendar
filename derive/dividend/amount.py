@@ -20,14 +20,6 @@ INTERPRET = {   # 해석이 둘인 규칙 — 데이터로 아직 못 정한 가
     "확정 안 된 정책": {"기본": False, "공격": True, "desc": "회사가 목표·검토로만 밝힌 정책(\"~까지 확대 목표\", \"배당 검토\") — 기본: 안 씀 · 공격: 씀"},
     "조정 이익": {"기본": False, "공격": True, "desc": "분모가 조정 이익(일회성·비경상 제외 등 우리가 모르는 이익)인 비율 정책 — 기본: 금액 못 냄 · 공격: 순이익으로 근사"},
 }   # desc 의 {기본}·{공격} 은 그 규칙의 값
-SPREAD_DETAIL = {   # 스프레드 신호가 장부·엑셀에 내는 칸 — 칸 이름: (뜻, 엑셀에 처음 켜 둠)
-    "SP 상품": ("차월물 − 근월물 주식선물 스프레드(거래소 상장 상품, 예 1월물 − 12월물) — 내재 배당은 이번 회차 배당락일이 두 만기 사이일 때만", True),
-    "SP 이론가(원)": ("차월물 이론가 − 근월물 이론가, 각각 배당 없이 기초자산가 × (1 + CD 91일물 × 남은 날 ÷ 365)", False),
-    "SP 거래가격(원)": ("그 스프레드의 체결가(오늘 체결 없으면 매도호가)", False),
-    "SP 거래량(계약)": ("그날 체결 계약 수 — 적으면 값이 흔들림", True),
-    "SP 시각": ("스프레드 시세를 받은 날·시각(시세 허브, 장중 1분마다)", False),
-}
-COMPARE = ("repeat_last", "consensus_left", "spread")   # 엑셀에 처음 켜 둘 신호 칸 — 나머지 신호도 칸은 다 있음(목록에서 고름)
 RANGE = {"보수": "회사 정책을 빼고 고른 값", "기본": "장부 금액(INTERPRET 기본 해석)", "공격": "회사 정책을 INTERPRET 공격 해석으로 고른 값"}   # 범위 끝 — 장부·엑셀은 이 표를 읽음
 VIEWS = tuple(k for k in RANGE if k != "보수")   # 해석 = 범위 끝 중 회사 정책을 쓰는 둘
 STEPS = ("신호 표 — 배당 종류에 맞는 신호만 후보를 냄", "이번 회차로(this_round) — 연간 후보는 올해 이미 정한 배당을 빼고 남은 회차 수로 나눔",
@@ -104,7 +96,7 @@ def earn_up(x, med, got):
             "basis": f"지배순이익 작년 {x['ni_prev'] / 1e8:,.0f}억 → 올해 {x['ni'] / 1e8:,.0f}억, 이렇게 늘었던 회사들 배당 {k:.2f}배 × " + rl["basis"]}
 
 def spread(x, med, got):
-    """선물 스프레드 내재 배당 — 시세 칸은 늘 내고, 값은 이번 회차 배당락이 스프레드 안(근월물 만기 < 배당락일 ≤ 차월물 만기)일 때만 거꾸로 푼다.
+    """선물 스프레드 내재 배당 — 이번 회차 배당락이 스프레드 안(근월물 만기 < 배당락일 ≤ 차월물 만기)일 때만 거꾸로 푼다(시세는 재료표에 늘).
     SP 이론가 = 차월물 이론가 − 근월물 이론가(core.futures, 각각 배당 없이). 차월물만 배당만큼 싸지므로
     구간 배당 = (SP 이론가 − SP 거래가격) ÷ 배당락일~차월물 만기 이자, 이번 회차 = 구간 배당 − 같은 구간의 다른 확정 배당"""
     s = x["spread"]
@@ -112,8 +104,7 @@ def spread(x, med, got):
         return None
     sp_theo = futures.spread_theo(s["spot"], s["rate"], s["days_near"], s["days_far"])
     value = (sp_theo - s["price"]) / futures.carry(s["rate"], s["days_far"] - s["days_ex"]) - s["others"]
-    detail = dict(zip(SPREAD_DETAIL, (f"{s['near'][2:]}-{s['far'][2:]} ({s['code']})", round(sp_theo), s["price"], s["volume"], f"{s['date']} {s['at']}")))
-    return {"value": value if s["inside"] else None, "per": "회차", "tier": "참고", "detail": detail,
+    return {"value": value if s["inside"] else None, "per": "회차", "tier": "참고",
             "basis": f"{s['date']} SP {s['near'][2:]}-{s['far'][2:]} {s['how']} {s['price']:,.0f}원(거래 {s['volume']:,.0f}계약) · SP 이론가 {sp_theo:,.0f}원"
                      + (f" · 구간 다른 확정 배당 {s['others']:,}원 뺌" if s["others"] else "")}
 
@@ -304,7 +295,6 @@ def estimate(x, med):
              "우리 계산 — " + ("컨센 없음" if not cons else "회사가 올해 금액(주당·현금배당 총액)을 밝힘" if cands.get("stated", {}).get("grade") == "회사" else cons["distrust"]))
     empty = (f"작년({fy - 1}) 결산배당 안 함 — 올해 근거({x['evidence'] or '없음'})로는 금액을 못 정함" if final and x["last_final"] == 0 else "금액 이력 없음")
     return {"per_share": str(best["value"]) if best else "", "amount_route": route, "amount_range": span, "amount_rules": st["rules"] if ranged else [], "amount_raw": raws,
-            "amount_detail": {k: v for c in got.values() if c and "detail" in c for k, v in c["detail"].items()},
             "amount_basis": f"{best['basis']} [{route}]" + (" · " + " ~ ".join(f"{k} {v:,}원" for k, v in span.items()) + f"({st['aggr_why']})" if ranged else "") if best else empty,
             "amount_range_why": {"보수": f"회사 정책 빼고 고른 {cands[calm]['name']}: {cands[calm]['basis']}" if calm and cands[calm]["value"] < best["value"] else "",
                                  "공격": f"갈린 해석 {' · '.join(st['rules'])} — {st['aggr_why']}"} if ranged else {},
