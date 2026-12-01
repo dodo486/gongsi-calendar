@@ -157,6 +157,7 @@ def build():
             lambda r, k=k: f"{v:,}~{a:,}" if (a := r.get("amount_raw_aggr", {}).get(k)) and (v := r["amount_raw"].get(k)) is not None
                            else f"~{a:,}" if a else r.get("amount_raw", {}).get(k, ""),
             lambda r, k=k: "\n\n".join([c["basis"] for c in r.get("amount_signals") or [] if c["signal"] == k]
+                                       + [f"공격 {a:,}원 — {r['amount_range_why']['공격']}" for a in [r.get("amount_raw_aggr", {}).get(k)] if a]
                                        + ["\n".join(f"{x['item']}: {x['value'] or '(' + x['status'] + ')'} — {x['src']}" for x in r.get("amount_inputs", []) if x["item"] in USES[k])]))
            for k in XL_SIGNALS]
     for r in rows:
