@@ -139,6 +139,9 @@ def policy_levels(x, view):
     won = lambda v: f"{v / 1e12:,.1f}조" if v >= 1e12 else f"{v / 1e8:,.0f}억"
     shares = f"주식 수 {sh / 1e8:,.2f}억주" if sh else ""
     skip = lambda p, why: out.append({"role": "skip", "pol": p, "why": why})
+    to_annual = {"연간": 0, "결산": x["paid"]}   # 결산 금액 + 올해 이미 정한 배당 = 연간 — 고르기는 연간 금액으로
+    paid_use = {"연간": [], "결산": ["올해 이미 정한 배당"]}
+    plus = {"연간": lambda v: "", "결산": lambda v: f" + 올해 이미 정한 배당 {x['paid']:,.0f}원 = 연간 {v:,.0f}원" if x["paid"] else ""}
     for key, p in x["policy"].items():
         kind, slot, _ = key
         if key not in pol:
@@ -151,15 +154,18 @@ def policy_levels(x, view):
         elif kind == "dps" and slot == "연간" and p["hi"] and p.get("strength", "확정") == "확정":
             out.append({"role": "exact", "pol": p, "value": p["hi"], "per": "연간", "floor": False, "why": f"{src(p)} {x['fy']}년 주당 {p['hi']:,.0f}원",
                         "steps": [f"회사가 {x['fy']}년 연간 주당 {p['hi']:,.0f}원으로 못 박음"]})
-        elif kind == "dps" and slot == "연간" and p["lo"]:
-            out.append({"role": "level", "pol": p, "value": p["lo"], "floor": True, "rules": unsure, "why": f"{src(p)} 주당 {p['lo']:,.0f}원{more(p)}",
-                        "steps": [f"연간 주당 {p['lo']:,.0f}원{more(p)}"]})
-        elif kind == "cash" and slot == "연간" and sh:
-            lo, hi = (p["lo"] or 0) / sh, (p["hi"] or math.inf) / sh
+        elif kind == "dps" and slot in to_annual and p["lo"]:
+            v = p["lo"] + to_annual[slot]
+            out.append({"role": "level", "pol": p, "value": v, "floor": True, "rules": unsure, "why": f"{src(p)} {slot} 주당 {p['lo']:,.0f}원{more(p)}",
+                        "uses": paid_use[slot], "steps": [f"{slot} 주당 {p['lo']:,.0f}원{more(p)}" + plus[slot](v)]})
+        elif kind == "cash" and slot in to_annual and sh:
+            lo, hi = (p["lo"] or 0) / sh + to_annual[slot], (p["hi"] or math.inf) / sh + to_annual[slot]
             out.append({"role": "range", "pol": p, "value": (lo, hi), "floor": True, "rules": unsure,
-                        "why": f"{src(p)} {x['fy']} 현금배당 총액 {(p['lo'] or 0) / 1e8:,.0f}억~" + (f"{p['hi'] / 1e8:,.0f}억" if p["hi"] else "") + f" ÷ {sh / 1e8:,.2f}억주",
-                        "uses": ["주식 수"], "steps": [f"현금배당 총액 {won(p['lo']) if p['lo'] else ''}~{won(p['hi']) if p['hi'] else ''} ÷ {shares} = 연간 "
-                                  + (f"{lo:,.0f}원" if p["lo"] else "") + "~" + (f"{hi:,.0f}원" if p["hi"] else "")]})
+                        "why": f"{src(p)} {x['fy']} {slot} 현금배당 총액 {(p['lo'] or 0) / 1e8:,.0f}억~" + (f"{p['hi'] / 1e8:,.0f}억" if p["hi"] else "") + f" ÷ {sh / 1e8:,.2f}억주",
+                        "uses": ["주식 수"] + paid_use[slot], "steps": [f"{slot} 현금배당 총액 {won(p['lo']) if p['lo'] else ''}~{won(p['hi']) if p['hi'] else ''} ÷ {shares} = "
+                                  + (f"{lo - to_annual[slot]:,.0f}원" if p["lo"] else "") + "~" + (f"{hi - to_annual[slot]:,.0f}원" if p["hi"] else "")
+                                  + (f" + 올해 이미 정한 배당 {x['paid']:,.0f}원 = 연간 " + (f"{lo:,.0f}원" if p["lo"] else "") + "~" + (f"{hi:,.0f}원" if p["hi"] else "")
+                                     if to_annual[slot] else "")]})
         elif kind in ("payout", "return"):
             if kind == "return" and same_plan(p):
                 skip(p, "같은 계획에서 현금배당 총액을 따로 밝혀 그 금액을 씀")
@@ -206,7 +212,9 @@ def policy_levels(x, view):
                                       + (" (전부 현금으로 봄)" if cash else f" × 현금 몫 {share:.0%}") + f" ÷ {shares} = 연간 {value:,.0f}원"]})
         elif kind == "buyback":
             skip(p, "자사주 매입 — 배당 아님")
-        elif kind != "high_div":
+        elif kind == "high_div":
+            skip(p, "고배당기업 해당 여부 공시 — 요건 금액은 KIND 고배당기업 현황으로 계산")
+        else:
             skip(p, f"{slot} 회차 금액 — 결산 계산에 안 씀" if slot != "연간" else "결산 금액 계산에 안 쓰는 종류")
     hd = x["high_div"]
     if hd and x["div_last"] and x["div_base"] and x["asof"] >= law.ENACTED and x["fy"] + 1 <= law.LAST_YEAR and sh and prev:
@@ -231,14 +239,19 @@ def stated(x, med, got):
     explain = 엑셀 메모 재료 {used 쓴 정책 줄, steps 기본 계산, aggr_steps 공격 계산, skipped [(정책 줄, 안 쓴 이유)]}"""
     if x["t"] != "결산배당":
         q = policies(x, "기본").get(("dps", "분기" if x["t"] == "분기배당" else "중간", ""))
-        return q and {"value": q["lo"] / q["adj"], "per": "회차", "tier": "회사정함",
-                      "basis": f"{iso(q['date'])} {q['title']} {x['t']} 주당 {q['lo']:,.0f}원" + (" 이상" if q["hi"] is None else ""),
-                      "explain": {"used": [q], "uses": [], "steps": [f"회사가 {x['t']} 주당 {q['lo']:,.0f}원" + (" 이상" if q["hi"] is None else "") + "으로 밝힘"], "skipped": []}}
+        skipped = [(p, f"{x['t']} 회차가 아닌 정책 — 결산 계산에서 씀") for p in x["policy"].values() if p is not q]
+        if not q:
+            return {"value": None, "per": "회차", "explain": {"used": [], "uses": [], "steps": [], "skipped": skipped}} if skipped else None
+        return {"value": q["lo"] / q["adj"], "per": "회차", "tier": "회사정함",
+                "basis": f"{iso(q['date'])} {q['title']} {x['t']} 주당 {q['lo']:,.0f}원" + (" 이상" if q["hi"] is None else ""),
+                "explain": {"used": [q], "uses": [], "steps": [f"회사가 {x['t']} 주당 {q['lo']:,.0f}원" + (" 이상" if q["hi"] is None else "") + "으로 밝힘"], "skipped": skipped}}
     lvs = {view: policy_levels(x, view) for view in VIEWS}
+    rest = lambda used: [(r["pol"], r["why"] if r["role"] == "skip" else f"계산 연간 {r['value'] if r['role'] != 'range' else r['value'][0]:,.0f}원 — 더 큰 값을 골라 안 씀")
+                         for r in lvs["기본"] if r["pol"] and id(r["pol"]) not in used]   # 이 회차 메모의 '읽었지만 안 쓴 정책'
     exact = next((r for r in lvs["기본"] if r["role"] == "exact"), None)
     if exact:
         return {"value": exact["value"], "per": exact["per"], "tier": "회사정함", "floor": False, "basis": exact["why"],
-                "explain": {"used": [exact["pol"]], "uses": [], "steps": exact["steps"], "skipped": []}}
+                "explain": {"used": [exact["pol"]], "uses": [], "steps": exact["steps"], "skipped": rest({id(exact["pol"])})}}
 
     def choose(lv):
         """한 해석의 정책 줄들 → 연간 금액 하나 {value, floor, why, rules, steps, used} 또는 None"""
@@ -266,13 +279,12 @@ def stated(x, med, got):
         return {**choice, "used": [choice["pol"]]}
     base, bold = (choose(lvs[view]) for view in VIEWS)
     if not bold:
-        return None
+        return {"value": None, "per": "연간", "explain": {"used": [], "uses": [], "steps": [], "skipped": rest(set())}} if rest(set()) else None
     ranged = not base or bold["value"] > base["value"]
     aggr = {"aggr": bold["value"], "aggr_why": bold["why"], "rules": bold["rules"]} if ranged else {}
     used = [p for p in dict.fromkeys(id(p) for c in (base, bold if ranged else None) if c for p in c["used"] if p)]
     pols = {id(p): p for c in (base, bold) if c for p in c["used"] if p}
-    skipped = [(r["pol"], r["why"]) for r in lvs["기본"] if r["role"] == "skip" and id(r["pol"]) not in pols] \
-        + [(r["pol"], f"계산 연간 {r['value']:,.0f}원 — 고른 값보다 작아 안 씀") for r in lvs["기본"] if r["role"] == "level" and r["pol"] and id(r["pol"]) not in pols]
+    skipped = rest(set(used))
     explain = {"used": [pols[i] for i in used], "steps": base["steps"] if base else ["기본 해석으로는 금액을 못 냄"],
                "uses": list(dict.fromkeys((base or {}).get("uses", []) + (bold.get("uses", []) if ranged else []))),
                "aggr_steps": bold["steps"] if ranged else [], "skipped": skipped}
@@ -361,7 +373,7 @@ def estimate(x, med):
         if not c:
             continue
         ex = c.get("explain", {})
-        explain[k] = {"steps": (ex.get("steps") or [c["basis"]] if c["value"] is not None or ex else []) + (steps(c, "value", raws[k], cands[k]["value"] if k in cands else None) if k in raws else []),
+        explain[k] = {"steps": (ex["steps"] if ex else [c["basis"]] if c["value"] is not None else []) + (steps(c, "value", raws[k], cands[k]["value"] if k in cands else None) if k in raws else []),
                       "aggr_steps": ex.get("aggr_steps", []) + (steps(c, "aggr", round(this_round(x, c, "aggr")), aggr or None) if ex.get("aggr_steps") else []),
                       "used": [pol_out(p) for p in ex.get("used", [])],
                       "uses": None if "uses" not in ex else ex["uses"] + (["올해 이미 정한 배당"] if c["per"] == "연간" and paid_txt else []), "skipped": [{**pol_out(p), "why": why} for p, why in ex.get("skipped", []) if p]}
