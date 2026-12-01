@@ -617,14 +617,15 @@ function exportXlsx(pick){
   };
   const ws = XLSX.utils.json_to_sheet(rows);
   const PICK = {fill:{fgColor:{rgb:"FFE699"}}, font:{bold:true}};   // 주당배당금으로 고른 신호·같은 값을 낸 신호 칸(장부 xl_pick)
-  const GROUP_HEAD = {"종목": "1F4E78", "날짜": "375623", "금액": "7F6000", "신호": "833C0B", "SP 시세": "7030A0", "근거": "404040", "재료": "2F5597"};   // 묶음마다 머리줄 색
-  paint(ws, (R, C)=> R===0 ? {...HEAD, fill:{fgColor:{rgb:GROUP_HEAD[fields[C].group] || "1F4E78"}}} : fields[C].color ? {...CELL, ...COLOR[fields[C].color](picked[R-1]), font:{bold:true}}
+  const GROUP_HEAD = {"종목": "262626", "날짜": "C55A11", "금액": "1F4E78", "신호": "375623", "SP 시세": "7030A0", "근거": "595959", "재료": "7F7F7F"};   // 묶음마다 머리줄 색 — 날짜 주황·금액 파랑은 구분 칸 색 계열과 같게
+  const headOf = f=> ({...HEAD, fill:{fgColor:{rgb:GROUP_HEAD[f.group]}}});
+  paint(ws, (R, C)=> R===0 ? headOf(fields[C]) : fields[C].color ? {...CELL, ...COLOR[fields[C].color](picked[R-1]), font:{bold:true}}
                      : (picked[R-1].xl_pick || []).includes(fields[C].name) ? {...CELL, ...PICK} : CELL);
   ws["!cols"] = fields.map(f=> ({wch: f.width}));
   ws["!autofilter"] = {ref: ws["!ref"]};
   const S = BOOK.summary;   // 요약 탭 — 한 줄에 판단, 근거는 셀 메모(장부 xs = [값, 메모])
   const ss0 = XLSX.utils.aoa_to_sheet([S.map(f=> f.name), ...picked.map(e=> S.map(f=> (e.xs || {})[f.name]?.[0] ?? ""))]);
-  paint(ss0, (R, C)=> R===0 ? HEAD : S[C].color ? {...CELL, ...COLOR[S[C].color](picked[R-1]), font:{bold:true}} : CELL);
+  paint(ss0, (R, C)=> R===0 ? headOf(S[C]) : S[C].color ? {...CELL, ...COLOR[S[C].color](picked[R-1]), font:{bold:true}} : CELL);
   picked.forEach((e, i)=> S.forEach((f, C)=> {
     const note = (e.xs || {})[f.name]?.[1];
     if(note){ const c = ss0[XLSX.utils.encode_cell({r:i + 1, c:C})]; c.c = [{a:"배당", t:note}]; c.c.hidden = true; }
