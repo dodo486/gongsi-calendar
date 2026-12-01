@@ -169,7 +169,8 @@ const GRADE_LOOK = {   // 날짜 구분(장부 grades 키)마다 캘린더 표�
   "사례없음": {buy:"background:transparent;border:1.5px dashed #eab308;color:#fde047;font-weight:600", ex:"background:transparent;border:1.5px dashed #eab308;color:#fde047;font-weight:600"},
   "근거약함": {buy:"background:transparent;border:1.5px dotted #a3a3a3;color:#d4d4d4;font-weight:600", ex:"background:transparent;border:1.5px dotted #a3a3a3;color:#d4d4d4;font-weight:600"}
 };
-const XL_SCALE = ["F8CBAD", "F4B084", "FFD966", "FFE699", "FFF2CC", "EDEDED", "D9D9D9"];   // 엑셀 칸 색 — 확실(진함) → 근거 약함(연함). 구분표 순위로 고름
+const XL_SCALE = {date: ["F8CBAD", "F4B084", "FFD966", "FFE699", "FFF2CC", "EDEDED", "D9D9D9"],   // 엑셀 칸 색 — 확실(진함) → 근거 약함(연함). 구분표 순위로 고름
+                  amount: ["9BC2E6", "BDD7EE", "DDEBF7", "EEF5FB", "D9D9D9"]};   // 날짜는 주황 계열, 금액은 파랑 계열
 
 let _divUp = [], _divSort = {key:"ex", dir:1};   // 기본: 배당락일 오름차순(가까운 날 먼저)
 function divRowsHtml(){                 // 정렬 상태(_divSort) 반영해 배당락 표 행 생성
@@ -601,11 +602,11 @@ function exportXlsx(pick){
   const CELL = {alignment:{vertical:"top"}, border:BOX};
   const WRAP = {alignment:{vertical:"top", wrapText:true}, border:BOX};
   const A = BOOK.amount_grades;
-  const xlOf = (table, k)=> {   // 구분표(날짜 G · 금액 A)의 순위 → XL_SCALE 색
+  const xlOf = (table, k, scale)=> {   // 구분표(날짜 G · 금액 A)의 순위 → 그 구분의 XL_SCALE 색
     const top = Math.max(...Object.values(table).map(g=> g.rank));
-    return table[k] ? {fill:{fgColor:{rgb:XL_SCALE[Math.round(table[k].rank / top * (XL_SCALE.length - 1))]}}} : {};
+    return table[k] ? {fill:{fgColor:{rgb:scale[Math.round(table[k].rank / top * (scale.length - 1))]}}} : {};
   };
-  const COLOR = {date: e=> xlOf(G, e.grade), amount: e=> xlOf(A, e.amount_grade)};   // 칸의 색 기준(장부 fields.color) → 그 회차의 구분 색
+  const COLOR = {date: e=> xlOf(G, e.grade, XL_SCALE.date), amount: e=> xlOf(A, e.amount_grade, XL_SCALE.amount)};   // 칸의 색 기준(장부 fields.color) → 그 회차의 구분 색
   const paint = (ws, fn) => {
     const r = XLSX.utils.decode_range(ws["!ref"]);
     for(let R=r.s.r; R<=r.e.r; R++) for(let C=r.s.c; C<=r.e.c; C++){
@@ -665,7 +666,7 @@ function exportXlsx(pick){
     if(row[0]==="태그" || row[0]==="날짜 구분 칸 색" || row[0]==="금액 구분 칸 색" || row[0]==="칸" || row[0]==="해석 규칙") return HEAD;
     if(row[0]==="뽑은 범위") return NOTE;
     const key = String(row[2] || "");
-    return C===0 ? {...WRAP, ...(key.startsWith("금액:") ? xlOf(A, key.slice(3)) : xlOf(G, key)), font:{bold:true}} : WRAP;
+    return C===0 ? {...WRAP, ...(key.startsWith("금액:") ? xlOf(A, key.slice(3), XL_SCALE.amount) : xlOf(G, key, XL_SCALE.date)), font:{bold:true}} : WRAP;
   });
   gs["!cols"] = [{wch:44}, {wch:90}];
   XLSX.utils.book_append_sheet(wb, gs, "설명");
