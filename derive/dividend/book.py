@@ -171,7 +171,8 @@ def build():
             lambda r, k=k: f"{v:,}~{a:,}" if (a := r.get("amount_raw_aggr", {}).get(k)) and (v := r["amount_raw"].get(k)) is not None
                            else f"~{a:,}" if a else r.get("amount_raw", {}).get(k, ""),
             lambda r, k=k: _signal_memo(r.get("amount_explain", {}).get(k, {}), r.get("amount_rules", []),
-                                        [x for x in r.get("amount_inputs", []) if x["item"] in USES[k] and x["item"] != "회사 정책"]))
+                                        [x for x in r.get("amount_inputs", []) if x["item"] != "회사 정책"
+                                         and (x["item"] in USES[k] if (u := r.get("amount_explain", {}).get(k, {}).get("uses")) is None else any(x["item"].startswith(i) for i in u))]))
            for k in XL_SIGNALS]
     for r in rows:
         r["xl"] = {name: get(r) for name, *_, get, _ in xl}
