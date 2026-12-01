@@ -561,7 +561,7 @@ function xlChosen(){   // 고른 칸 + 고를 때 없던 새 칸(켬)
 const XL_MEMO_KEY = "div.xlsx.memo";   // 엑셀 셀 메모 상자 크기(칸·줄) — 이 브라우저에만, 라이브러리가 전역 XL_MEMO 를 읽음
 function xlMemo(){
   try{ const m = JSON.parse(localStorage.getItem(XL_MEMO_KEY) || "null"); if(m && m.cols > 0 && m.rows > 0) return m; }catch(_){}
-  return {cols: 9, rows: 31};
+  return {cols: 9, rows: 31, show: false};
 }
 function openXlsxPicker(){   // 엑셀 칸 고르기 — 칸 목록은 장부(BOOK.fields)
   document.getElementById("xlsxPick")?.remove();
@@ -575,7 +575,9 @@ function openXlsxPicker(){   // 엑셀 칸 고르기 — 칸 목록은 장부(BO
       <input type="checkbox" data-f="${esc(f.name)}"${chosen.has(f.name) ? " checked" : ""}> <span style="color:var(--text)">${esc(f.name)}</span></label>`).join("")).join("") +
     `<div style="margin-top:12px;font-weight:600">메모 상자 크기</div>
      <div style="margin:4px 0 0 18px;color:var(--muted)">가로 <input type="number" id="xlMemoCols" min="2" max="30" value="${xlMemo().cols}" style="width:48px"> 칸 ·
-       세로 <input type="number" id="xlMemoRows" min="3" max="80" value="${xlMemo().rows}" style="width:48px"> 줄</div>` +
+       세로 <input type="number" id="xlMemoRows" min="3" max="80" value="${xlMemo().rows}" style="width:48px"> 줄</div>
+     <label style="display:block;margin:4px 0 0 18px;color:var(--muted)" title="메모를 처음부터 펼쳐 둠 — 상자를 바로 끌어 크기·위치를 바꿀 수 있음(메모가 많으면 표를 가림)">
+       <input type="checkbox" id="xlMemoShow"${xlMemo().show ? " checked" : ""}> <span style="color:var(--text)">메모 펼쳐 두기(바로 크기·위치 조절)</span></label>` +
     `<div style="margin-top:12px;display:flex;gap:6px"><span class="chip xlsx" id="xlGo">엑셀 받기</span><span class="chip" id="xlReset">전부 켜기</span><span class="chip" id="xlClose">닫기</span></div>`;
   document.body.appendChild(box);
   const boxes = [...box.querySelectorAll("input[data-f]")];
@@ -591,8 +593,9 @@ function openXlsxPicker(){   // 엑셀 칸 고르기 — 칸 목록은 장부(BO
   }));
   box.querySelector("#xlReset").addEventListener("click", ()=> { boxes.forEach(x=> { x.checked = true; }); save(); });
   box.querySelector("#xlClose").addEventListener("click", ()=> box.remove());
-  box.querySelectorAll("#xlMemoCols, #xlMemoRows").forEach(x=> x.addEventListener("change", ()=> {
-    try{ localStorage.setItem(XL_MEMO_KEY, JSON.stringify({cols: +box.querySelector("#xlMemoCols").value, rows: +box.querySelector("#xlMemoRows").value})); }catch(_){}
+  box.querySelectorAll("#xlMemoCols, #xlMemoRows, #xlMemoShow").forEach(x=> x.addEventListener("change", ()=> {
+    try{ localStorage.setItem(XL_MEMO_KEY, JSON.stringify({cols: +box.querySelector("#xlMemoCols").value, rows: +box.querySelector("#xlMemoRows").value,
+                                                         show: box.querySelector("#xlMemoShow").checked})); }catch(_){}
   }));
   box.querySelector("#xlGo").addEventListener("click", ()=> { const pick = new Set(boxes.filter(x=> x.checked).map(x=> x.dataset.f)); window.XL_MEMO = xlMemo(); box.remove(); exportXlsx(pick); });
   sync();
@@ -634,7 +637,7 @@ function exportXlsx(pick){
   const headOf = f=> ({...HEAD, fill:{fgColor:{rgb:GROUP_HEAD[f.group]}}});
   paint(ws, (R, C)=> R===0 ? headOf(fields[C]) : fields[C].color ? {...CELL, ...COLOR[fields[C].color](picked[R-1]), font:{bold:true}}
                      : (picked[R-1].xl_pick || []).includes(fields[C].name) ? {...CELL, ...PICK} : CELL);
-  const memo = (sheet, R, C, note)=> { if(note){ const c = sheet[XLSX.utils.encode_cell({r:R, c:C})]; c.c = [{a:"배당", t:note}]; c.c.hidden = true; } };   // 셀 메모
+  const memo = (sheet, R, C, note)=> { if(note){ const c = sheet[XLSX.utils.encode_cell({r:R, c:C})]; c.c = [{a:"배당", t:note}]; c.c.hidden = !(window.XL_MEMO || {}).show; } };   // 셀 메모 — 펼쳐 두기면 처음부터 보임(끌어서 크기·위치 조절)
   fields.forEach((f, C)=> memo(ws, 0, C, f.desc));   // 머리줄 메모 = 칸 뜻
   picked.forEach((e, i)=> fields.forEach((f, C)=> memo(ws, i + 1, C, (e.xl_memo || {})[f.name])));   // 값 메모 = 그 값이 나온 이유(장부 xl_memo)
   ws["!cols"] = fields.map(f=> ({wch: f.width}));
