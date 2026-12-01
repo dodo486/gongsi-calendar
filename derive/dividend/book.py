@@ -153,7 +153,8 @@ def build():
                    lambda r: f"[{AMOUNT_GRADES[r['amount_grade']]['tag']}] {NAMES[r['amount_pick']] if r.get('amount_pick') else r['amount_grade']}" if r.get("amount_grade") in AMOUNT_GRADES else "",
                    lambda r: AMOUNT_GRADES.get(r.get("amount_grade"), {}).get("desc", ""))] \
         + [(sig_col(k), "신호", f"{NAMES[k]} 신호({'·'.join(types[k])})가 낸 이번 회차 금액 그대로(우리 단위 맞추기·바닥 전) — 배당 범위로 고른 신호와 그와 같은 값을 낸 신호는 칸을 칠함. "
-                                 "메모에 근거와 쓴 재료", None, 12, lambda r, k=k: r.get("amount_raw", {}).get(k, ""),
+                                 "해석이 갈린 신호는 기본~공격. 메모에 근거와 쓴 재료", None, 12,
+            lambda r, k=k: f"{r['amount_raw'][k]:,}~{a:,}" if (a := r.get("amount_raw_aggr", {}).get(k)) else r.get("amount_raw", {}).get(k, ""),
             lambda r, k=k: "\n\n".join([c["basis"] for c in r.get("amount_signals") or [] if c["signal"] == k]
                                        + ["\n".join(f"{x['item']}: {x['value'] or '(' + x['status'] + ')'} — {x['src']}" for x in r.get("amount_inputs", []) if x["item"] in USES[k])]))
            for k in XL_SIGNALS]
@@ -161,8 +162,9 @@ def build():
         r["xl"] = {name: get(r) for name, *_, get, _ in xl}
         r["xl_memo"] = {name: m for name, *_, note in xl if note and (m := note(r))}   # 엑셀 셀 메모 — 그 값의 근거
         src = r.get("amount_from", [])
-        vals = {r["xl"][sig_col(k)] for k in src} - {""}
-        r["xl_pick"] = [sig_col(k) for k in XL_SIGNALS if k in src or r["xl"][sig_col(k)] in vals]   # 배당 범위를 낸 신호 칸 + 같은 값을 낸 신호 칸 — 엑셀이 칠함
+        raw = r.get("amount_raw", {})
+        vals = {raw[k] for k in src if k in raw}
+        r["xl_pick"] = [sig_col(k) for k in XL_SIGNALS if k in src or raw.get(k) in vals]   # 배당 범위를 낸 신호 칸 + 같은 값을 낸 신호 칸 — 엑셀이 칠함
 
     today = today.isoformat()
     nxt = next((d for d in exps if d > today), "")
