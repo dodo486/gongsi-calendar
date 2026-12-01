@@ -43,6 +43,13 @@ description: 공시캘린더 배당 로직 검증 하네스 오케스트레이�
    4-1. 추출 감사 판정을 `scripts/to_checked.py`로 `div_checked.json` 판독자 판정에 넣는다. 사람은 화면 확인 목록에서 판독자 다름·판독자 제안 줄을 판정한다.
 5. 고칠지는 사용자에게 묻는다 — 이 하네스는 검증만 한다(정답 묶음 추가는 검증 기록이라 예외).
 
+## 정책 해석 리서치 (버리는 정책 0 — 결론까지 하네스가)
+회사 정책 계산이 못 쓴 줄·같은 문장을 두 칸으로 읽은 줄은 장부를 만들 때마다 대기열(`data/out/div_queue.json` 의 `research`)에 자동으로 쌓인다.
+1. 대기열을 종목별 5묶음 이내로 나눠 `_workspace/05_queue_r{n}.json` — 리서처(`.claude/agents/dividend-policy-researcher.md`, 방법 `references/policy-research.md`)를 묶음마다 1명 띄운다.
+2. 결과 `_workspace/05_research_r{n}.json` 을 리더가 돈 영향 큰 것부터 재현·검토(근거 문장이 원문·이력과 맞는지).
+3. `scripts/apply_research.py` 로 반영 — 판정은 `div_checked.json` by "리서치", 고친 줄은 `div_policy.json` by "리서치(하네스)"(근거 note). 계산은 사람 > 리서치 > 자동, 메모에 "확인: 리서치 확인 — 근거".
+4. 사용자에게는 "데이터 필요"·리서치로도 못 정한 것만 보고. 정해진 줄은 대기열에서 빠지고, 원문·값이 바뀌면 다시 올라온다.
+
 ## 에러 핸들링
 검증자 실패 → 1회 재실행, 또 실패하면 그 축은 "못 함"으로 보고에 명시하고 진행.
 
