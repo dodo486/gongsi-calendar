@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """주식선물 스프레드 시세 기록 — 사실만. 배당 대상 종목마다 차월물 − 근월물 스프레드 하나(살아 있는 월물을 만기순으로 앞의 둘)를
 시세 허브 KRX_SPREAD 로, 기초자산 현재가를 KRX_STATUS 로 구독해 쌓는다. 이론가·내재 배당은 배당 재료·신호가 계산한다.
-store spread_quotes = {날짜: {스프레드 코드: {underlying, near, far, at, quote(허브 시세 그대로), spot(기초자산 현재가)}}} — 그날 마지막 값, 체결이 없어도."""
+store spread_quotes = {날짜: {스프레드 코드: {underlying, near, far, at, quote(허브 시세 그대로), spot(기초자산 현재가)}}} — 그날 현물가와 같이 받은 마지막 값, 체결이 없어도."""
 import time, datetime
 from core import market as md_feed, store, universe
 from core.expiries import expiry_of
@@ -30,9 +30,10 @@ def on_tick(phase, now):
         return
     got, spot = md_feed.latest(md_feed.KRX_SPREAD), md_feed.latest(md_feed.KRX_STATUS)
     data = dict(store.load("spread_quotes"))
-    data[iso(now.date())] = {code: {"underlying": r["underlying"], "near": r["near"], "far": r["far"], "at": now.strftime("%H:%M:%S"),
-                                    "quote": got[code], "spot": (spot.get(r["underlying"]) or {}).get("price")}
-                             for code, r in _now["info"].items() if got.get(code)}
+    data[iso(now.date())] = {**data.get(iso(now.date()), {}),
+                             **{code: {"underlying": r["underlying"], "near": r["near"], "far": r["far"], "at": now.strftime("%H:%M:%S"),
+                                       "quote": got[code], "spot": (spot.get(r["underlying"]) or {}).get("price")}
+                                for code, r in _now["info"].items() if got.get(code) and (spot.get(r["underlying"]) or {}).get("price")}}
     store.save("spread_quotes", data)
     _now["saved"] = time.time()
 
