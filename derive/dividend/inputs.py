@@ -246,7 +246,7 @@ def for_amount(ctx, t, fy, rec, today):
     code, sq = next(((c, q) for c, q in ctx["spreads"].items() if exp(q["near"]) < ex <= exp(q["far"]) and q["spot"] and q["rate"] is not None),
                     (None, None))   # 차월물 − 근월물 스프레드, 배당락일이 두 만기 사이일 때 — 이번 배당이 차월물에만 들어감
     qt = sq["quote"] if sq else {}
-    price, how = (qt["price"], "체결가") if qt.get("volume") else ((qt["bid"] + qt["ask"]) / 2, "호가 중간") if qt.get("bid_qty") and qt.get("ask_qty") else (None, "")
+    price, how = (qt["price"], "체결가") if qt.get("volume") else (qt["ask"], "매도호가") if qt.get("ask_qty") else (None, "")
     spread = None
     if price is not None:
         day = to_date(sq["date"])
