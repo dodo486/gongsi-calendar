@@ -34,6 +34,20 @@ XL_ID = [   # 엑셀 칸 (이름, 묶음, 뜻, 색 기준 date·amount, 폭, 값
 XL_SIGNALS = ("stated", "consensus_left", "spread", "repeat_last", "earn_up", "payout_eps")   # 신호 칸 순서 = 금액 구분 순서(회사 → 시장 → 과거 → 근거 약함)
 
 
+def _signal_memo(ex, rules, inputs):
+    """신호 칸 엑셀 메모 — ■ 쓴 정책 / ■ 계산(기본·공격) / ■ 읽었지만 계산에 안 쓴 정책 / ■ 쓴 재료. 값과 출처는 ':'·괄호, '−'는 빼기에만"""
+    num = lambda xs: [f"{i}) {s}" for i, s in enumerate(xs, 1)]
+    parts = [["■ 쓴 정책"] + [f"{p['src']}\n  원문: \"{p['quote']}\"\n  읽은 값: {p['read']}" for p in ex.get("used", [])]] if ex.get("used") else []
+    if ex.get("aggr_steps"):
+        parts += [["■ 기본"] + num(ex["steps"]), [f"■ 공격 (해석: {' · '.join(rules)})"] + num(ex["aggr_steps"])]
+    elif ex.get("steps"):
+        parts += [["■ 계산"] + num(ex["steps"])]
+    if ex.get("skipped"):
+        parts += [["■ 읽었지만 계산에 안 쓴 정책"] + [f"· {p['read']}: {p['why']}\n  ({p['src']})" for p in ex["skipped"]]]
+    if inputs:
+        parts += [["■ 쓴 재료"] + [f"{x['item']}: {x['value'] or '(' + x['status'] + ')'}\n  (출처: {x['src']})" for x in inputs]]
+    return "\n\n".join("\n".join(p) for p in parts)
+
 def _md(d):
     return f"{int(d[5:7])}/{int(d[8:10])}" if d else ""
 
@@ -156,9 +170,8 @@ def build():
                                  "해석이 갈린 신호는 기본~공격. 메모에 근거와 쓴 재료", None, 12,
             lambda r, k=k: f"{v:,}~{a:,}" if (a := r.get("amount_raw_aggr", {}).get(k)) and (v := r["amount_raw"].get(k)) is not None
                            else f"~{a:,}" if a else r.get("amount_raw", {}).get(k, ""),
-            lambda r, k=k: "\n\n".join([c["basis"] for c in r.get("amount_signals") or [] if c["signal"] == k]
-                                       + [f"공격 {a:,}원 — {r['amount_range_why']['공격']}" for a in [r.get("amount_raw_aggr", {}).get(k)] if a]
-                                       + ["\n".join(f"{x['item']}: {x['value'] or '(' + x['status'] + ')'} — {x['src']}" for x in r.get("amount_inputs", []) if x["item"] in USES[k])]))
+            lambda r, k=k: _signal_memo(r.get("amount_explain", {}).get(k, {}), r.get("amount_rules", []),
+                                        [x for x in r.get("amount_inputs", []) if x["item"] in USES[k] and x["item"] != "회사 정책"]))
            for k in XL_SIGNALS]
     for r in rows:
         r["xl"] = {name: get(r) for name, *_, get, _ in xl}
