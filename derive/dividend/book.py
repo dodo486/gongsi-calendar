@@ -154,7 +154,8 @@ def build():
                    lambda r: AMOUNT_GRADES.get(r.get("amount_grade"), {}).get("desc", ""))] \
         + [(sig_col(k), "신호", f"{NAMES[k]} 신호({'·'.join(types[k])})가 낸 이번 회차 금액 그대로(우리 단위 맞추기·바닥 전) — 배당 범위로 고른 신호와 그와 같은 값을 낸 신호는 칸을 칠함. "
                                  "해석이 갈린 신호는 기본~공격. 메모에 근거와 쓴 재료", None, 12,
-            lambda r, k=k: f"{r['amount_raw'][k]:,}~{a:,}" if (a := r.get("amount_raw_aggr", {}).get(k)) else r.get("amount_raw", {}).get(k, ""),
+            lambda r, k=k: f"{v:,}~{a:,}" if (a := r.get("amount_raw_aggr", {}).get(k)) and (v := r["amount_raw"].get(k)) is not None
+                           else f"~{a:,}" if a else r.get("amount_raw", {}).get(k, ""),
             lambda r, k=k: "\n\n".join([c["basis"] for c in r.get("amount_signals") or [] if c["signal"] == k]
                                        + ["\n".join(f"{x['item']}: {x['value'] or '(' + x['status'] + ')'} — {x['src']}" for x in r.get("amount_inputs", []) if x["item"] in USES[k])]))
            for k in XL_SIGNALS]
