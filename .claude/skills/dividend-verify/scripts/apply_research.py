@@ -7,6 +7,7 @@
 """
 import datetime, glob, json
 from core.paths import DIV_CHECKED_PATH, DIV_POLICY_PATH, load_json, save_json
+from derive.dividend.facts import POLICY_YEARS
 
 today = datetime.date.today().isoformat()
 items = [it for f in sorted(glob.glob("_workspace/05_research_*.json")) for it in json.load(open(f, encoding="utf-8"))["items"]]
@@ -20,7 +21,8 @@ for it in items:
     checked["decisions"].append({"code": it["code"], "fy": None, "item": "회사 정책", "sig": it["sig"], "src": it["src"],
                                  "verdict": "틀림" if it["verdict"] in ("틀림", "해석 둘") else it["verdict"], "by": "리서치", "date": today, "note": note})
     for r in it.get("rows", []) if it["verdict"] in ("틀림", "해석 둘") else []:
-        policy["rows"].append({"code": it["code"], "name": it["name"], **{k: r.get(k) for k in ("kind", "slot", "lo", "hi", "fy", "base", "strength")},
+        fy = [r["fy"][0], r["fy"][1] or r["fy"][0] + POLICY_YEARS - 1]   # 끝 해를 안 밝힌 줄 — 판독기와 같은 규칙(facts.policy_fy)
+        policy["rows"].append({"code": it["code"], "name": it["name"], **{k: r.get(k) for k in ("kind", "slot", "lo", "hi", "base", "strength")}, "fy": fy,
                                **({"views": r["views"]} if r.get("views") else {}), "date": r.get("date") or it.get("date") or today, "src": it["src"],
                                "title": "리서치", "text": r.get("text", ""), "by": "리서치(하네스)", "updated": today, "note": note, "from_sig": it["sig"]})
     count[it["verdict"]] = count.get(it["verdict"], 0) + 1
