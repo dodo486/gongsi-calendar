@@ -21,7 +21,7 @@ INTERPRET = {   # 해석이 둘인 규칙 — 데이터로 아직 못 정한 가
     "조정 이익": {"기본": False, "공격": True, "desc": "분모가 조정 이익(일회성·비경상 제외 등 우리가 모르는 이익)인 비율 정책 — 기본: 금액 못 냄 · 공격: 순이익으로 근사"},
 }   # desc 의 {기본}·{공격} 은 그 규칙의 값
 SPREAD_DETAIL = {   # 스프레드 신호가 장부·엑셀에 내는 칸 — 칸 이름: (뜻, 엑셀에 처음 켜 둠)
-    "SP 상품": ("차월물 − 근월물 주식선물 스프레드(거래소 상장 상품, 예 1월물 − 12월물) — 이번 회차 배당락일이 두 만기 사이일 때", True),
+    "SP 상품": ("차월물 − 근월물 주식선물 스프레드(거래소 상장 상품, 예 1월물 − 12월물) — 내재 배당은 이번 회차 배당락일이 두 만기 사이일 때만", True),
     "SP 이론가(원)": ("차월물 이론가 − 근월물 이론가, 각각 배당 없이 기초자산가 × (1 + CD 91일물 × 남은 날 ÷ 365)", False),
     "SP 거래가격(원)": ("그 스프레드의 체결가(오늘 체결 없으면 매도호가)", False),
     "SP 거래량(계약)": ("그날 체결 계약 수 — 적으면 값이 흔들림", True),
@@ -105,7 +105,7 @@ def earn_up(x, med, got):
             "basis": f"지배순이익 작년 {x['ni_prev'] / 1e8:,.0f}억 → 올해 {x['ni'] / 1e8:,.0f}억, 이렇게 늘었던 회사들 배당 {k:.2f}배 × " + rl["basis"]}
 
 def spread(x, med, got):
-    """선물 스프레드 내재 배당 — 이번 회차 배당락이 든 스프레드(근월물 만기 < 배당락일 ≤ 차월물 만기)를 거꾸로 푼다.
+    """선물 스프레드 내재 배당 — 시세 칸은 늘 내고, 값은 이번 회차 배당락이 스프레드 안(근월물 만기 < 배당락일 ≤ 차월물 만기)일 때만 거꾸로 푼다.
     SP 이론가 = 차월물 이론가 − 근월물 이론가(core.futures, 각각 배당 없이). 차월물만 배당만큼 싸지므로
     구간 배당 = (SP 이론가 − SP 거래가격) ÷ 배당락일~차월물 만기 이자, 이번 회차 = 구간 배당 − 같은 구간의 다른 확정 배당"""
     s = x["spread"]
@@ -114,7 +114,7 @@ def spread(x, med, got):
     sp_theo = futures.spread_theo(s["spot"], s["rate"], s["days_near"], s["days_far"])
     value = (sp_theo - s["price"]) / futures.carry(s["rate"], s["days_far"] - s["days_ex"]) - s["others"]
     detail = dict(zip(SPREAD_DETAIL, (f"{s['near'][2:]}-{s['far'][2:]} ({s['code']})", round(sp_theo), s["price"], s["volume"], f"{s['date']} {s['at']}")))
-    return {"value": value, "per": "회차", "grade": "참고", "detail": detail,
+    return {"value": value if s["inside"] else None, "per": "회차", "grade": "참고", "detail": detail,
             "basis": f"{s['date']} SP {s['near'][2:]}-{s['far'][2:]} {s['how']} {s['price']:,.0f}원(거래 {s['volume']:,.0f}계약) · SP 이론가 {sp_theo:,.0f}원"
                      + (f" · 구간 다른 확정 배당 {s['others']:,}원 뺌" if s["others"] else "")}
 
@@ -285,10 +285,17 @@ def estimate(x, med):
     cands = {}
     raws = {k: round(this_round(x, c)) for k, c in got.items() if c and c["value"] is not None}   # 신호가 낸 이번 회차 값 그대로
     for k, c in got.items():
-        if k not in raws or (v := raws[k]) <= 0 or (v := fit(v, c.get("floor"))) <= 0:
+        if k not in raws:
             continue
+        grade = c.get("grade", "과거패턴")
+        if AMOUNT_GRADES[grade].get("pick", True):   # 고르는 신호 — 단위·바닥에 맞추고 0 이하는 버림
+            if (v := raws[k]) <= 0 or (v := fit(v, c.get("floor"))) <= 0:
+                continue
+            value, note = max(v, low), " → " + low_why if v < low else ""
+        else:   # 참고 신호 — 시장이 본 값 그대로, 0 이하는 "배당 없다고 봄" 0원
+            value, note = max(raws[k], 0), ""
         basis = c["basis"] + ("" if c["per"] == "회차" else (f" − 올해 이미 정한 {x['paid']:,.0f}원" if x["paid"] else "") + (f" ÷ 남은 {x['left']}회" if x["left"] > 1 else ""))
-        cands[k] = {"signal": k, "name": NAMES[k], "grade": c.get("grade", "과거패턴"), "value": max(v, low), "basis": basis + (" → " + low_why if v < low else ""),
+        cands[k] = {"signal": k, "name": NAMES[k], "grade": grade, "value": value, "basis": basis + note,
                     **({"distrust": c["distrust"]} if "distrust" in c else {})}
     chosen = select(cands)
     best = cands.get(chosen)

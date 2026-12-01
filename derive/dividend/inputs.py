@@ -243,15 +243,14 @@ def for_amount(ctx, t, fy, rec, today):
     ex_of = lambda record: to_date(t_minus(iso(record), 1))
     exp = lambda ym: expiry_of(int(ym[:4]), int(ym[4:]))
     ex = ex_of(rec)
-    code, sq = next(((c, q) for c, q in ctx["spreads"].items() if exp(q["near"]) < ex <= exp(q["far"]) and q["spot"] and q["rate"] is not None),
-                    (None, None))   # 차월물 − 근월물 스프레드, 배당락일이 두 만기 사이일 때 — 이번 배당이 차월물에만 들어감
+    code, sq = next(((c, q) for c, q in ctx["spreads"].items() if q["spot"] and q["rate"] is not None), (None, None))   # 차월물 − 근월물 스프레드(종목마다 하나)
     qt = sq["quote"] if sq else {}
     price, how = (qt["price"], "체결가") if qt.get("volume") else (qt["ask"], "매도호가") if qt.get("ask_qty") else (None, "")
     spread = None
     if price is not None:
         day = to_date(sq["date"])
         spread = {"code": code, "near": sq["near"], "far": sq["far"], "date": sq["date"], "at": sq["at"], "volume": qt.get("volume") or 0,
-                  "price": price, "how": how, "spot": sq["spot"], "rate": sq["rate"], "rate_day": sq["rate_day"],
+                  "price": price, "how": how, "spot": sq["spot"], "rate": sq["rate"], "rate_day": sq["rate_day"], "inside": exp(sq["near"]) < ex <= exp(sq["far"]),
                   "days_near": (exp(sq["near"]) - day).days, "days_far": (exp(sq["far"]) - day).days, "days_ex": (ex - day).days,
                   "others": sum(int(r["dps"]) for r in rounds if r["dps"] and r["record"] != rec and exp(sq["near"]) < ex_of(r["record"]) <= exp(sq["far"]))}
     regular = [r for r in rounds if r["dps"] and not r["special"]]
