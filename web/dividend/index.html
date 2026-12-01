@@ -616,7 +616,8 @@ function exportXlsx(pick){
   };
   const ws = XLSX.utils.json_to_sheet(rows);
   const PICK = {fill:{fgColor:{rgb:"FFE699"}}, font:{bold:true}};   // 주당배당금으로 고른 신호·같은 값을 낸 신호 칸(장부 xl_pick)
-  paint(ws, (R, C)=> R===0 ? HEAD : fields[C].color ? {...CELL, ...COLOR[fields[C].color](picked[R-1]), font:{bold:true}}
+  const GROUP_HEAD = {"종목": "1F4E78", "날짜": "375623", "금액": "7F6000", "신호": "833C0B", "SP 시세": "7030A0", "근거": "404040", "재료": "2F5597"};   // 묶음마다 머리줄 색
+  paint(ws, (R, C)=> R===0 ? {...HEAD, fill:{fgColor:{rgb:GROUP_HEAD[fields[C].group] || "1F4E78"}}} : fields[C].color ? {...CELL, ...COLOR[fields[C].color](picked[R-1]), font:{bold:true}}
                      : (picked[R-1].xl_pick || []).includes(fields[C].name) ? {...CELL, ...PICK} : CELL);
   ws["!cols"] = fields.map(f=> ({wch: f.width}));
   ws["!autofilter"] = {ref: ws["!ref"]};

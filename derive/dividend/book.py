@@ -20,33 +20,34 @@ from derive.dividend.amount import AMOUNT_GRADES, SIGNALS, NAMES, INTERPRET, RAN
 FILED_DAYS = 90   # 공시 회차는 최근 접수분만 (지난 회차는 companies 이력)
 
 
-XL_BASE = [   # 엑셀 칸 (이름, 묶음, 뜻, 처음 켜 둠, 색 기준 date·amount, 폭, 값) — 화면이 이 목록에서 골라 뽑는다. 비교·스프레드·재료 칸은 build 가 금액 로직에서 붙임
-    ("종목코드", "기본", "A + 6자리 종목코드", True, None, 9, lambda r: "A" + r["code"]),
-    ("종목명", "기본", "", True, None, 16, lambda r: r["name"]),
-    ("시장", "기본", "KP 코스피 / KQ 코스닥", False, None, 5, lambda r: {"KOSPI": "KP", "KOSDAQ": "KQ"}.get(r["market"], r["market"])),
-    ("배당종류", "기본", "", True, None, 9, lambda r: r.get("div_type", "")),
-    ("회차", "기본", "사업연도 · 분기", False, None, 9, lambda r: r.get("quarter", "")),
-    ("날짜 구분", "날짜", "그 회차의 날짜가 얼마나 확실한지 — 설명 탭 날짜 구분 표, 칸 색도 그 표", True, "date", 34, lambda r: r["grade_label"]),
-    ("사례", "날짜", "사례 구분의 근거 — 선진화 정관이 된 뒤 같은 종류 배당 회차(또는 이번 회차 기준일 안내 자율공시)와 DART 링크, 사례 없음이면 정관 확인 시점",
-     False, None, 50, lambda r: r.get("case", "")),
-    ("기준일", "날짜", "", False, None, 11, lambda r: r["record_date"]),
-    ("배당매수일(T-2)", "날짜", "이날까지 사야 배당을 받음 (기준일까지 결제되는 마지막 영업일의 2영업일 전)", False, None, 13, lambda r: r["confirm_date"]),
+XL_ID = [   # 엑셀 칸 (이름, 묶음, 뜻, 처음 켜 둠, 색 기준 date·amount, 폭, 값) — 화면이 이 목록에서 골라 뽑는다. 왼쪽은 숫자, 오른쪽은 글 — 묶음 순서는 build 의 xl
+    ("종목코드", "종목", "A + 6자리 종목코드", True, None, 9, lambda r: "A" + r["code"]),
+    ("종목명", "종목", "", True, None, 16, lambda r: r["name"]),
+    ("시장", "종목", "KP 코스피 / KQ 코스닥", False, None, 5, lambda r: {"KOSPI": "KP", "KOSDAQ": "KQ"}.get(r["market"], r["market"])),
+    ("배당종류", "종목", "", True, None, 9, lambda r: r.get("div_type", "")),
+    ("회차", "종목", "사업연도 · 분기", False, None, 9, lambda r: r.get("quarter", "")),
     ("배당락일(T-1)", "날짜", "이날부터 사면 배당 없음 — 주가가 통상 배당액만큼 빠짐", True, None, 13, lambda r: r["ex_date"]),
-    ("몇월 만기 후", "날짜", "배당매수일이 들어가지 않는 가장 끝 월물(배당매수일 당일 이전에 끝나는 마지막 만기, 만기 당일 포함) + '만기 후'", False, None, 13, lambda r: r["after_expiry"]),
     ("배당락 월물", "날짜", "배당락이 걸리는 주식선물 월물 = 배당락일 이후 첫 만기(매월 둘째 목요일)", True, None, 10, lambda r: r["ex_month"]),
+    ("배당매수일(T-2)", "날짜", "이날까지 사야 배당을 받음 (기준일까지 결제되는 마지막 영업일의 2영업일 전)", False, None, 13, lambda r: r["confirm_date"]),
+    ("기준일", "날짜", "", False, None, 11, lambda r: r["record_date"]),
+    ("몇월 만기 후", "날짜", "배당매수일이 들어가지 않는 가장 끝 월물(배당매수일 당일 이전에 끝나는 마지막 만기, 만기 당일 포함) + '만기 후'", False, None, 13, lambda r: r["after_expiry"]),
+    ("날짜 구분", "날짜", "그 회차의 날짜가 얼마나 확실한지 — 설명 탭 날짜 구분 표, 칸 색도 그 표", True, "date", 34, lambda r: r["grade_label"]),
     ("주당배당금(원)", "금액", "우리 장부 금액(= 우리 기본)", True, None, 11, lambda r: int(r["per_share"]) if str(r.get("per_share") or "").isdigit() else ""),
     ("금액 구분", "금액", "그 금액을 무엇으로 구했나·얼마나 확실한지 — 설명 탭 금액 구분 표, 칸 색도 그 표", True, "amount", 26,
      lambda r: AMOUNT_GRADES.get(r.get("amount_grade"), {}).get("label", "")),
-    ("갈린 해석", "금액", "범위를 만든 해석 규칙 — 설명 탭 해석 규칙 표. 실제 배당이 나오면 규칙마다 기본·공격 중 어느 쪽이 맞았나 채점", False, None, 18,
-     lambda r: " · ".join(r.get("amount_rules", []))),
-    ("근거", "근거", "확정은 DART 공시일·링크, 예상은 예상 기준일·이유, 판정 근거, 날짜를 잡은 근거", False, None, 70, lambda r: r.get("basis_text", "")),
+]
+XL_NOTE = [   # 근거 묶음 — 금액 근거 다음에 신호 근거(build), 그다음 날짜 근거
     ("금액 근거", "근거", "고른 금액의 근거 — 회사 정책이면 공시 날짜·제목과 계산식, 아니면 고른 신호의 계산 (분할·병합 보정, 올해 이미 정한 배당 뺌)", False, None, 30,
      lambda r: r.get("amount_basis", "")),
-    ("금액 후보", "근거", "신호별 예상 금액 — " + " · ".join(f"{NAMES[s.__name__]}({'·'.join(t.replace('배당', '') for t in types)})" for s, types in SIGNALS)
-     + ". 고르기: 금액 구분 순서에서 후보가 있는 첫 구분, 그 안에서 가운데 값", False, None, 30, lambda r: r.get("amount_cands", "")),
+]
+XL_DATE_NOTE = [
+    ("날짜 근거", "근거", "확정은 DART 공시일·링크, 예상은 예상 기준일·이유, 판정 근거, 날짜를 잡은 근거", False, None, 70, lambda r: r.get("basis_text", "")),
+    ("사례", "근거", "사례 구분의 근거 — 선진화 정관이 된 뒤 같은 종류 배당 회차(또는 이번 회차 기준일 안내 자율공시)와 DART 링크, 사례 없음이면 정관 확인 시점",
+     False, None, 50, lambda r: r.get("case", "")),
     ("특별배당 가능성", "근거", "", False, None, 30, lambda r: r.get("amount_special", "")),
     ("실적 서프라이즈 가능성", "근거", "", False, None, 30, lambda r: r.get("amount_surprise", "")),
 ]
+XL_SIGNALS = ("stated", "consensus_left", "spread", "repeat_last", "earn_up", "payout_eps")   # 신호 칸 순서 = 금액 구분 순서(회사 → 시장 → 과거 → 근거 약함)
 
 
 def _md(d):
@@ -158,15 +159,19 @@ def build():
     book_view = VIEWS[0]   # 장부 금액 = 기본 해석 — 주당배당금 칸과 같아 따로 안 냄, 범위 끝은 기본과 다를 때만 값
     sig_col = lambda k: f"{NAMES[k]}(원)"   # 신호 값 칸 이름
     picked = {r.get("amount_pick") for r in rows}   # 어느 회차에서든 주당배당금으로 골린 신호 — 그 값 칸은 처음부터 켜 둠(칠한 칸이 보이게)
-    xl = XL_BASE + [(f"우리 {k}(원)", "비교", d + f" — {book_view}(주당배당금)과 같으면 빈칸", True, None, 12,
-                     lambda r, k=k: "" if (g := r.get("amount_range", {})).get(k) == g.get(book_view) else g.get(k, ""))
-                    for k, d in RANGE.items() if k != book_view] \
-        + [f for s, types in SIGNALS for k in (s.__name__,) for f in (
-            (sig_col(k), "신호", f"{NAMES[k]} 신호({'·'.join(types)})가 낸 이번 회차 금액 그대로(우리 단위 맞추기·바닥 전) — 주당배당금으로 고른 신호와 그와 같은 값을 낸 신호는 칸을 칠함", k in COMPARE or k in picked, None, 12,
-             lambda r, k=k: r.get("amount_raw", {}).get(k, "")),
-            (f"{NAMES[k]} 근거", "신호", f"{NAMES[k]} 신호가 그 값을 낸 경우와 계산", k in COMPARE, None, 30,
-             lambda r, k=k: next((c["basis"] for c in r.get("amount_signals", []) if c["signal"] == k), "")))] \
-        + [(k, "스프레드", d, on, None, 16, lambda r, k=k: r.get("amount_detail", {}).get(k, "")) for k, (d, on) in SPREAD_DETAIL.items()] \
+    types = {s.__name__: t for s, t in SIGNALS}
+    xl = XL_ID + [(f"우리 {k}(원)", "금액", d + f" — {book_view}(주당배당금)과 같으면 빈칸", True, None, 12,
+                   lambda r, k=k: "" if (g := r.get("amount_range", {})).get(k) == g.get(book_view) else g.get(k, ""))
+                  for k, d in RANGE.items() if k != book_view] \
+        + [("갈린 해석", "금액", "범위를 만든 해석 규칙 — 설명 탭 해석 규칙 표. 실제 배당이 나오면 규칙마다 기본·공격 중 어느 쪽이 맞았나 채점", False, None, 18,
+            lambda r: " · ".join(r.get("amount_rules", [])))] \
+        + [(sig_col(k), "신호", f"{NAMES[k]} 신호({'·'.join(types[k])})가 낸 이번 회차 금액 그대로(우리 단위 맞추기·바닥 전) — 주당배당금으로 고른 신호와 그와 같은 값을 낸 신호는 칸을 칠함",
+            k in COMPARE or k in picked, None, 12, lambda r, k=k: r.get("amount_raw", {}).get(k, "")) for k in XL_SIGNALS] \
+        + [(k, "SP 시세", d, on, None, 16, lambda r, k=k: r.get("amount_detail", {}).get(k, "")) for k, (d, on) in SPREAD_DETAIL.items()] \
+        + XL_NOTE \
+        + [(f"{NAMES[k]} 근거", "근거", f"{NAMES[k]} 신호가 그 값을 낸 경우와 계산", False, None, 30,
+            lambda r, k=k: next((c["basis"] for c in r.get("amount_signals", []) if c["signal"] == k), "")) for k in XL_SIGNALS] \
+        + XL_DATE_NOTE \
         + [(f"재료: {i}", "재료", "장부 재료표 그대로 — 값 — 쓴 원천", False, None, 40,
             lambda r, i=i: "\n".join(f"{x['value']} — {x['src']}" if x["value"] else f"({x['status']}) {x['src']}" for x in r.get("amount_inputs", []) if x["item"] == i))
            for i in items]
