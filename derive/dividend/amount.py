@@ -227,7 +227,7 @@ def stated(x, med, got):
 
 SIGNALS = [(repeat_last, tuple(GROUP)), (consensus_left, tuple(GROUP)), (payout_eps, ("결산배당",)), (earn_up, ("결산배당",)), (stated, tuple(GROUP)),
            (spread, tuple(GROUP))]   # (신호, 도는 배당 종류) — 이익 반영은 앞의 직전 반복 결과(got)를 받아 씀
-NAMES = {"repeat_last": "직전 반복", "consensus_left": "컨센", "payout_eps": "성향×이익", "earn_up": "이익 반영", "stated": "회사 정책", "spread": "스프레드"}
+NAMES = {"repeat_last": "직전 반복", "consensus_left": "컨센", "payout_eps": "성향×이익", "earn_up": "이익 반영", "stated": "회사 정책", "spread": "SP 내재배당"}
 
 def this_round(x, c, key="value"):
     """후보 → 이번 회차 금액. 연간이면 올해 이미 정한 배당을 빼고 남은 회차 수로 나눔(이미 정한 배당을 빼는 유일한 곳)"""

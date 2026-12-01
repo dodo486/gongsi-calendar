@@ -551,10 +551,12 @@ function showDetail(e){
 }
 
 // ── 엑셀: 보고 있는 달 1일부터 이후 배당 전부 (장부 그대로, 검색·시장 필터 반영) ──
-const XL_KEY = "div.xlsx";   // 고른 엑셀 칸 이름들 — 이 브라우저에만
-function xlChosen(){
-  try{ const s = JSON.parse(localStorage.getItem(XL_KEY) || "null"); if(Array.isArray(s)) return new Set(s); }catch(_){}
-  return new Set(BOOK.fields.filter(f=> f.on).map(f=> f.name));
+const XL_KEY = "div.xlsx";   // {on: 고른 엑셀 칸 이름들, all: 그때 있던 칸 이름들} — 이 브라우저에만
+function xlChosen(){   // 고른 칸 + 고를 때 없던 새 칸은 장부 기본(on)
+  let s = null;
+  try{ s = JSON.parse(localStorage.getItem(XL_KEY) || "null"); }catch(_){}
+  const on = new Set(s?.on || []), all = new Set(s?.all || []);
+  return new Set(BOOK.fields.filter(f=> all.has(f.name) ? on.has(f.name) : f.on).map(f=> f.name));
 }
 function openXlsxPicker(){   // 엑셀 칸 고르기 — 칸 목록은 장부(BOOK.fields)
   document.getElementById("xlsxPick")?.remove();
@@ -573,7 +575,7 @@ function openXlsxPicker(){   // 엑셀 칸 고르기 — 칸 목록은 장부(BO
     const mine = boxes.filter(x=> BOOK.fields.find(f=> f.name === x.dataset.f).group === gx.dataset.g);
     gx.checked = mine.every(x=> x.checked); gx.indeterminate = !gx.checked && mine.some(x=> x.checked);
   });
-  const save = ()=> { try{ localStorage.setItem(XL_KEY, JSON.stringify(boxes.filter(x=> x.checked).map(x=> x.dataset.f))); }catch(_){} sync(); };
+  const save = ()=> { try{ localStorage.setItem(XL_KEY, JSON.stringify({on: boxes.filter(x=> x.checked).map(x=> x.dataset.f), all: boxes.map(x=> x.dataset.f)})); }catch(_){} sync(); };
   boxes.forEach(x=> x.addEventListener("change", save));
   box.querySelectorAll("input[data-g]").forEach(gx=> gx.addEventListener("change", ()=> {
     boxes.filter(x=> BOOK.fields.find(f=> f.name === x.dataset.f).group === gx.dataset.g).forEach(x=> { x.checked = gx.checked; });

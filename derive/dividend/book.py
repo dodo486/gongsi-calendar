@@ -198,7 +198,7 @@ def build():
         ("컨센", "신호", "네이버 연간 주당배당금 컨센으로 낸 이번 회차 금액 · 기관 수 — 메모에 근거", 16, None,
          lambda r: f"{c['value']:,} · " + next((x["value"] for x in r.get("amount_inputs", []) if x["item"] == "컨센 기관 수"), "") if (c := sig(r, "consensus_left")) else "",
          lambda r: (c := sig(r, "consensus_left")) and c["basis"] or ""),
-        ("SP 내재", "신호", "스프레드 내재 배당 · 체결(계약) 또는 매도호가(하한) — 메모에 SP 시세", 18, None,
+        ("SP 내재배당", "신호", "스프레드 내재 배당 · 체결(계약) 또는 매도호가(하한) — 메모에 SP 시세", 18, None,
          lambda r: "" if sp(r) is None else f"{sp(r):,} · " + (f"체결 {v:,.0f}" if (v := r.get("amount_detail", {}).get("SP 거래량(계약)")) else "매도호가"),
          lambda r: "\n".join(f"{k}: {v}" for k, v in r.get("amount_detail", {}).items()) + ("\n" + s["basis"] if (s := sig(r, "spread")) else "")),
         ("시장 대비", "신호", "SP 내재가 우리 금액보다 몇 % 높은가", 10, None, lambda r: pct(sp(r), base(r)), lambda r: ""),
