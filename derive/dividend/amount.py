@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """배당 금액 — 금액 재료(inputs.for_amount 의 v)만 읽는다. 날짜는 date.
-신호(SIGNALS)는 자기 배당 종류에서만 돌고 후보 하나({value, per, basis, grade?, floor?, aggr?}) 또는 None 을 낸다. per 연간 = 연간 DPS, 회차 = 이번 회차 DPS.
+신호(SIGNALS)는 자기 배당 종류에서만 돌고 후보 하나({value, per, basis, tier?, floor?, aggr?}) 또는 None 을 낸다. per 연간 = 연간 DPS, 회차 = 이번 회차 DPS.
 estimate 가 STEPS 순서로 한 줄에.
 USES = 신호마다 읽는 재료(확인 목록이 "이 금액에 쓰인 재료"를 고를 때)"""
 import math, statistics
@@ -38,20 +38,19 @@ USES = {"repeat_last": ("작년 결산 몫", "올해 이미 정한 배당"), "co
         "stated": ("회사 정책", "올해 순이익(EPS)", "주식 수", "현금 몫(총환원 중 배당)", "작년 연간 DPS", "올해 이미 정한 배당", "밸류업 공시", "부채비율", "고배당기업")}
 
 
-AMOUNT_GRADES = {   # 금액 구분 — 이 금액이 얼마나 확실한가 = 고르는 순서(select). 날짜 구분(date.GRADES)과 같은 태그. 장부·화면·엑셀은 이 표만 읽음
-    "공시": {"rank": 0, "tag": "확정", "label": "[확정] 금액 공시", "desc": "회사가 현금배당결정 공시를 냄 — 금액 확정"},
-    "회사정함": {"rank": 1, "tag": "사실상 확정", "label": "[사실상 확정] 회사가 정한 금액",
-                 "desc": "회사가 정책에 올해 주당 금액을 못 박음(결산 주당·연간 주당·분기 주당 N원)"},
-    "회사범위": {"rank": 2, "tag": "예상", "label": "[예상] 회사가 밝힌 현금배당 총액 범위", "desc": "회사가 밝힌 올해 현금배당 총액(범위) ÷ 주식 수, 범위 안에서 정책·컨센 중 큰 값"},
-    "시장추정": {"rank": 3, "tag": "예상", "label": "[예상] 시장 추정",
-                 "desc": f"믿을 만한 네이버 연간 주당배당금 컨센(결산·기관 {CONS_MIN}곳 이상·{CONS_DAYS}일 안·그 뒤 회사 공시 없음) − 올해 이미 정한 배당"},
-    "정책계산": {"rank": 4, "tag": "예상", "label": "[예상] 회사 정책으로 계산",
-                 "desc": "회사 정책(배당성향·총주주환원율·총환원 금액·고배당 요건)에 이익·주식 수를 넣어 계산"},
-    "과거패턴": {"rank": 5, "tag": "예상", "label": "[예상] 과거 패턴", "desc": "직전 반복·이익 반영·믿기 어려운 컨센 중 가운데 값"},
-    "근거약함": {"rank": 6, "tag": "미정", "label": "[미정] 근거 약함", "desc": "최근 배당성향 × 올해 이익만 있음"},
-    "없음": {"rank": 7, "tag": "미정", "label": "[미정] 금액 없음", "desc": "쓸 근거가 없음(작년 결산을 안 했고 회사 정책·컨센도 없음 등)"},
-    "참고": {"rank": 8, "tag": "참고", "label": "[참고] 채점 전 신호", "desc": "결산 채점 전이라 고르기에 안 씀 — 후보·근거·엑셀에만", "pick": False},
+AMOUNT_GRADES = {   # 금액 구분 = 그 숫자를 누가 냈나. 날짜 구분(date.GRADES)과 같은 태그. 장부·화면·엑셀은 이 표만 읽음
+    # tiers = 고르는 순서(select) — 신호 후보의 tier, 위 구분부터 차례로 후보가 있는 첫 tier
+    "공시": {"rank": 0, "tag": "확정", "label": "[확정] 금액 공시", "desc": "회사가 현금배당결정 공시를 냄 — 금액 확정", "tiers": ()},
+    "회사": {"rank": 1, "tag": "예상", "label": "[예상] 회사가 밝힌 금액",
+             "desc": "회사가 정책 공시에 올해 주당 금액(회사정함)이나 현금배당 총액(회사범위 — ÷ 주식 수, 범위 안에서 정책·컨센 중 큰 값)을 밝힘", "tiers": ("회사정함", "회사범위")},
+    "시장": {"rank": 2, "tag": "예상", "label": "[예상] 시장 컨센",
+             "desc": f"믿을 만한 네이버 연간 주당배당금 컨센(결산·기관 {CONS_MIN}곳 이상·{CONS_DAYS}일 안·그 뒤 회사 공시 없음) − 올해 이미 정한 배당", "tiers": ("시장추정",)},
+    "우리 계산": {"rank": 3, "tag": "예상", "label": "[예상] 우리 계산",
+               "desc": "회사 정책 비율(배당성향·총주주환원율·총환원 금액·고배당 요건) × 이익·주식 수(정책계산) > 직전 반복·이익 반영·믿기 어려운 컨센 중 가운데 값(과거패턴) "
+                       "> 최근 배당성향 × 올해 이익(근거약함) — 무엇으로 했는지는 금액 근거", "tiers": ("정책계산", "과거패턴", "근거약함")},
+    "없음": {"rank": 4, "tag": "미정", "label": "[미정] 금액 없음", "desc": "쓸 근거가 없음(작년 결산을 안 했고 회사 정책·컨센도 없음 등)", "tiers": ()},
 }
+GRADE_OF = {t: g for g, d in AMOUNT_GRADES.items() for t in d["tiers"]}   # 후보 tier → 금액 구분
 
 def learn(s):
     """수집대상 표본(inputs.samples) → 이익 증가 회사의 결산 배당 증가율 dps_up (사업연도별, 그 전 해들만)"""
@@ -86,7 +85,7 @@ def consensus_left(x, med, got):
     stale = not x["cons_day"] or (x["asof"] - x["cons_day"]).days > CONS_DAYS
     distrust = next((why for bad, why in ((x["t"] != "결산배당", "컨센 경로는 결산만"), (x["cons_n"] < CONS_MIN, f"컨센 기관 {x['cons_n']}곳"),
                                           (x["cons_news"], f"컨센 뒤 회사 공시({iso(x['cons_news'])})"), (stale, "컨센 기준일 오래됨")) if bad), "")
-    return {"value": c["dps"], "per": "연간", "grade": "과거패턴" if distrust else "시장추정", "distrust": distrust,
+    return {"value": c["dps"], "per": "연간", "tier": "과거패턴" if distrust else "시장추정", "distrust": distrust,
             "basis": f"{iso(c['date'])} 네이버 연간 주당배당금 컨센 {c['dps']:,}원"}
 
 def payout_eps(x, med, got):
@@ -94,7 +93,7 @@ def payout_eps(x, med, got):
     if not x["pays"] or x["last_final"] == 0 or x["eps"] <= 0:
         return None
     po = statistics.median(x["pays"])
-    return {"value": po / 100 * x["eps"], "per": "연간", "grade": "근거약함", "basis": f"배당성향 {po:.1f}%(최근 {len(x['pays'])}년 중앙) × {x['eps_txt']}"}
+    return {"value": po / 100 * x["eps"], "per": "연간", "tier": "근거약함", "basis": f"배당성향 {po:.1f}%(최근 {len(x['pays'])}년 중앙) × {x['eps_txt']}"}
 
 def earn_up(x, med, got):
     """올해 지배순이익(추정)이 작년보다 EARN_UP 배 이상 는 회사만 — 직전 반복 × 과거 그런 회사들의 결산 배당 증가율"""
@@ -114,7 +113,7 @@ def spread(x, med, got):
     sp_theo = futures.spread_theo(s["spot"], s["rate"], s["days_near"], s["days_far"])
     value = (sp_theo - s["price"]) / futures.carry(s["rate"], s["days_far"] - s["days_ex"]) - s["others"]
     detail = dict(zip(SPREAD_DETAIL, (f"{s['near'][2:]}-{s['far'][2:]} ({s['code']})", round(sp_theo), s["price"], s["volume"], f"{s['date']} {s['at']}")))
-    return {"value": value if s["inside"] else None, "per": "회차", "grade": "참고", "detail": detail,
+    return {"value": value if s["inside"] else None, "per": "회차", "tier": "참고", "detail": detail,
             "basis": f"{s['date']} SP {s['near'][2:]}-{s['far'][2:]} {s['how']} {s['price']:,.0f}원(거래 {s['volume']:,.0f}계약) · SP 이론가 {sp_theo:,.0f}원"
                      + (f" · 구간 다른 확정 배당 {s['others']:,}원 뺌" if s["others"] else "")}
 
@@ -193,12 +192,12 @@ def stated(x, med, got):
     해석(VIEWS)마다 골라 기본보다 큰 공격 값(aggr)과 그 값이 기댄 해석 규칙을 범위로 — 기본 해석으로는 금액이 없고 공격 해석에만 있으면 value None"""
     if x["t"] != "결산배당":
         q = policies(x, "기본").get(("dps", "분기" if x["t"] == "분기배당" else "중간", ""))
-        return q and {"value": q["lo"] / q["adj"], "per": "회차", "grade": "회사정함",
+        return q and {"value": q["lo"] / q["adj"], "per": "회차", "tier": "회사정함",
                       "basis": f"{iso(q['date'])} {q['title']} {x['t']} 주당 {q['lo']:,.0f}원" + (" 이상" if q["hi"] is None else "")}
     lvs = {view: policy_levels(x, view) for view in VIEWS}
     exact = next((r for r in lvs["기본"] if r["role"] == "exact"), None)
     if exact:
-        return {"value": exact["value"], "per": exact["per"], "grade": "회사정함", "floor": False, "basis": exact["why"]}
+        return {"value": exact["value"], "per": exact["per"], "tier": "회사정함", "floor": False, "basis": exact["why"]}
 
     def choose(lv):
         """한 해석의 정책 줄들 → 연간 금액 하나 {value, floor, why, rules} 또는 None"""
@@ -223,7 +222,7 @@ def stated(x, med, got):
     aggr = {"aggr": bold["value"], "aggr_why": bold["why"], "rules": bold["rules"]} if not base or bold["value"] > base["value"] else {}
     if not base:
         return {"value": None, "per": "연간", "floor": bold["floor"], **aggr}
-    return {"value": base["value"], "per": "연간", "grade": "회사범위" if any(r["role"] == "range" for r in lvs["기본"]) else "정책계산", "floor": base["floor"],
+    return {"value": base["value"], "per": "연간", "tier": "회사범위" if any(r["role"] == "range" for r in lvs["기본"]) else "정책계산", "floor": base["floor"],
             "basis": f"{base['why']} → 연간 {base['value']:,.0f}원", **aggr}
 
 SIGNALS = [(repeat_last, tuple(GROUP)), (consensus_left, tuple(GROUP)), (payout_eps, ("결산배당",)), (earn_up, ("결산배당",)), (stated, tuple(GROUP)),
@@ -235,12 +234,10 @@ def this_round(x, c, key="value"):
     return c[key] if c["per"] == "회차" else (c[key] - x["paid"]) / x["left"]
 
 def select(cands):
-    """후보 {이름: 후보} → 고른 이름. AMOUNT_GRADES 순서로 후보가 있는 첫 구분, 그 안에서 가운데 값(짝수면 낮은 쪽 — 실제 신호 하나라 근거가 남음).
+    """후보 {이름: 후보} → 고른 이름. GRADE_OF(구분표 tiers) 순서로 후보가 있는 첫 tier, 그 안에서 가운데 값(짝수면 낮은 쪽 — 실제 신호 하나라 근거가 남음).
     과거 패턴끼리 서로 다른 방향으로 틀릴 때 튀는 하나를 막음"""
-    for g, d in AMOUNT_GRADES.items():
-        if d.get("pick") is False:
-            continue
-        tier = sorted((c["value"], k) for k, c in cands.items() if c["grade"] == g)
+    for t in GRADE_OF:
+        tier = sorted((c["value"], k) for k, c in cands.items() if c["tier"] == t)
         if tier:
             return tier[(len(tier) - 1) // 2][1]
     return None
@@ -287,15 +284,15 @@ def estimate(x, med):
     for k, c in got.items():
         if k not in raws:
             continue
-        grade = c.get("grade", "과거패턴")
-        if AMOUNT_GRADES[grade].get("pick", True):   # 고르는 신호 — 단위·바닥에 맞추고 0 이하는 버림
+        tier = c.get("tier", "과거패턴")
+        if tier in GRADE_OF:   # 고르는 신호 — 단위·바닥에 맞추고 0 이하는 버림
             if (v := raws[k]) <= 0 or (v := fit(v, c.get("floor"))) <= 0:
                 continue
             value, note = max(v, low), " → " + low_why if v < low else ""
-        else:   # 참고 신호 — 시장이 본 값 그대로, 0 이하는 "배당 없다고 봄" 0원
+        else:   # 참고 신호(tier 가 구분표에 없음 — 채점 전이라 고르기에 안 씀) — 시장이 본 값 그대로, 0 이하는 0원
             value, note = max(raws[k], 0), ""
         basis = c["basis"] + ("" if c["per"] == "회차" else (f" − 올해 이미 정한 {x['paid']:,.0f}원" if x["paid"] else "") + (f" ÷ 남은 {x['left']}회" if x["left"] > 1 else ""))
-        cands[k] = {"signal": k, "name": NAMES[k], "grade": grade, "value": value, "basis": basis + note,
+        cands[k] = {"signal": k, "name": NAMES[k], "tier": tier, "grade": GRADE_OF.get(tier, "참고"), "value": value, "basis": basis + note,
                     **({"distrust": c["distrust"]} if "distrust" in c else {})}
     chosen = select(cands)
     best = cands.get(chosen)
@@ -303,8 +300,8 @@ def estimate(x, med):
     calm = ranged and select({k: c for k, c in cands.items() if k != "stated"})
     span = dict(zip(RANGE, (min(cands[calm]["value"], best["value"]) if calm else best["value"], best["value"], aggr if ranged else best["value"]))) if best else {}
     cons = cands.get("consensus_left")
-    route = (f"컨센 경로 — 기관 {x['cons_n']}곳, 컨센 뒤 회사 공시 없음" if best and best["grade"] == "시장추정" else
-             "우리 계산 — " + ("컨센 없음" if not cons else "회사가 올해 금액(주당·현금배당 총액)을 밝힘" if cands.get("stated", {}).get("grade") in ("회사정함", "회사범위") else cons["distrust"]))
+    route = (f"컨센 경로 — 기관 {x['cons_n']}곳, 컨센 뒤 회사 공시 없음" if best and best["grade"] == "시장" else
+             "우리 계산 — " + ("컨센 없음" if not cons else "회사가 올해 금액(주당·현금배당 총액)을 밝힘" if cands.get("stated", {}).get("grade") == "회사" else cons["distrust"]))
     empty = (f"작년({fy - 1}) 결산배당 안 함 — 올해 근거({x['evidence'] or '없음'})로는 금액을 못 정함" if final and x["last_final"] == 0 else "금액 이력 없음")
     return {"per_share": str(best["value"]) if best else "", "amount_route": route, "amount_range": span, "amount_rules": st["rules"] if ranged else [], "amount_raw": raws,
             "amount_detail": {k: v for c in got.values() if c and "detail" in c for k, v in c["detail"].items()},
