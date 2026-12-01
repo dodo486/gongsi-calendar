@@ -184,7 +184,8 @@ def build():
     sp = lambda r: s["value"] if (s := sig(r, "spread")) else None
     pct = lambda a, b: f"{(a - b) / b:+.0%}" if a is not None and b else ""
     xs = [   # 요약 탭 칸 (이름, 뜻, 폭, 색 기준, 값, 셀 메모) — 판단에 같이 보는 것을 한 칸에, 근거는 메모
-        ("종목", "종목명 + 코드", 20, None, lambda r: f"{r['name']} A{r['code']}", lambda r: ""),
+        ("종목코드", "A + 6자리 종목코드", 9, None, lambda r: "A" + r["code"], lambda r: ""),
+        ("종목명", "", 16, None, lambda r: r["name"], lambda r: ""),
         ("배당", "배당종류 · 회차", 16, None, lambda r: f"{r.get('div_type', '').replace('배당', '')} {r.get('quarter', '')}", lambda r: ""),
         ("배당락", "배당락일 · 배당락 월물", 14, None, lambda r: f"{r['ex_date'][5:].replace('-', '/')} · {r['ex_month'][2:4]}{r['ex_month'][5:7]}물" if r["ex_month"] else r["ex_date"][5:],
          lambda r: f"배당매수일 {r['confirm_date']} · 기준일 {r['record_date']} · {r['after_expiry']}"),
