@@ -54,11 +54,24 @@ def build():
                 v = s["value"]
                 add(r, "회사 정책", s["text"], "빠짐", "판독자 제안", s.get("note", ""), s["sig"], True,
                     {"label": "빠짐 인정(정책 넣기)", "verdict": "빠짐 인정", "row": {k: v.get(k) for k in ("kind", "slot", "lo", "hi", "fy")}})
+    decided = {(d["code"], d["sig"]) for d in load_json(DIV_CHECKED_PATH, {}).get("decisions", []) if d["by"] in ("사람", "리서치")}
+    research = {}   # 하네스 리서치 대기열 — 회사 정책 계산에 못 쓴 줄(open) · 같은 원문을 다른 칸으로 읽은 줄. 정해지면(리서치·사람 판정) 빠짐
+    for r in book.get("rows", []):
+        ex = r.get("amount_explain", {}).get("stated", {})
+        pols = ex.get("used", []) + ex.get("skipped", [])
+        twin = {p["quote"] for p in pols if len({q["read"] for q in pols if q["quote"] == p["quote"]}) > 1}
+        for p in pols:
+            if (p.get("open") or p["quote"] in twin) and (r["code"], p["sig"]) not in decided:
+                x = research.setdefault((r["code"], p["sig"]), {"code": r["code"], "name": r["name"], "sig": p["sig"], "read": p["read"], "src": p["src"], "quote": p["quote"],
+                                                                 "why": "같은 원문을 다른 칸으로도 읽음" if p["quote"] in twin else p["why"], "rows": [], "impact": 0})
+                x["rows"].append(r["id"])
+                x["impact"] = max(x["impact"], round(share.get(r["id"], 0), 2))
     open_rows = {i for x in items.values() if x["impact"] for i in x["rows"]}
     summary = [{"index": ix, "month": mo, "total": round(sum(p for _, p in xs), 4), "open": round(sum(p for i, p in xs if i in open_rows), 4)}
                for (ix, mo), xs in months.items()]
     queue = sorted(items.values(), key=lambda x: (-x["impact"], OPEN.index(x["status"]) if x["status"] in OPEN else 9, x["name"]))
-    save_json(DIV_QUEUE_PATH, {"generated_at": stamp(), "summary": summary, "counts": {"money": sum(1 for x in queue if x["impact"]), "all": len(queue)}, "items": queue})
+    save_json(DIV_QUEUE_PATH, {"generated_at": stamp(), "summary": summary, "counts": {"money": sum(1 for x in queue if x["impact"]), "all": len(queue), "research": len(research)},
+                               "items": queue, "research": sorted(research.values(), key=lambda x: (-x["impact"], x["name"]))})
     return queue
 
 

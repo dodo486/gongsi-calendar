@@ -25,11 +25,11 @@ def contexts():
     human = {}
     for p in load_json(DIV_POLICY_PATH, {}).get("rows", []):
         human.setdefault(p["code"], []).append({**p, "date": to_date(p["date"])})
-    checked = {}   # 회사 → {"사람": {열쇠: 판정}, "판독자": {열쇠: [공시마다 판정]}}
+    checked = {}   # 회사 → {"사람": {열쇠: 판정}, "리서치": {열쇠: 판정}, "판독자": {열쇠: [공시마다 판정]}}
     for d in load_json(DIV_CHECKED_PATH, {}).get("decisions", []):
-        who = checked.setdefault(d["code"], {"사람": {}, "판독자": {}})
-        if d["by"] == "사람":
-            who["사람"][d["sig"]] = d
+        who = checked.setdefault(d["code"], {"사람": {}, "리서치": {}, "판독자": {}})
+        if d["by"] in ("사람", "리서치"):   # 리서치 = 하네스가 원문·이력·기사로 정한 판정 — 사람 판정이 있으면 사람이 이김
+            who[d["by"]][d["sig"]] = d
         else:
             who["판독자"].setdefault(d["sig"], []).append(d)
     out = facts.contexts()
@@ -46,17 +46,17 @@ def contexts():
                 sig = policy_sig(p)
                 old = facts_.pop(sig, {})   # 같은 사실은 가장 최근 공시가 대표, 말한 공시는 모두 said(날짜·접수번호) — 검증은 그때까지 말한 것만(view)
                 facts_[sig] = {**p, "sig": sig, "since": min(p["since"], old.get("since", p["since"])), "said": old.get("said", []) + [(st["date"], st["rcept_no"])]}
-        mine = checked.get(c["code"], {"사람": {}, "판독자": {}})
-        man, bot = mine["사람"], mine["판독자"]
+        mine = checked.get(c["code"], {"사람": {}, "리서치": {}, "판독자": {}})
+        man, bot = {**mine["리서치"], **mine["사람"]}, mine["판독자"]
         rows = []
         for p in list(facts_.values()) + [{**p, "base": _base(p, said), "sig": policy_sig({**p, "base": _base(p, said)}), "said": [(p["date"], p["src"])]} for p in human.get(c["code"], [])]:
             if man.get(p["sig"], {}).get("verdict") == "틀림":
                 continue
             reads = bot.get(p["sig"], [])   # 판독자는 공시마다 판정 — 한 공시라도 맞음·빠짐(판독자도 읽은 사실)이면 확인됨, 전부 틀림이어야 다름
-            check = ("사람 확인" if p["sig"] in man or p["by"].startswith("사람") else "판독자 확인" if any(d["verdict"] in ("맞음", "빠짐") for d in reads)
+            check = ("사람 확인" if p["sig"] in mine["사람"] or p["by"].startswith("사람") else "리서치 확인" if p["sig"] in man or p["by"].startswith("리서치") else "판독자 확인" if any(d["verdict"] in ("맞음", "빠짐") for d in reads)
                      else "판독자 다름" if reads else "자동")
             fix = next((d["value"] for d in reads if "value" in d), None) if check == "판독자 다름" else None
-            rows.append({**p, "check": check, **({"fix": fix} if fix else {})})
+            rows.append({**p, "check": check, **({"fix": fix} if fix else {}), **({"note": man[p["sig"]]["note"]} if man.get(p["sig"], {}).get("note") else {})})
         c["policies"] = sorted(rows, key=lambda p: (p["date"], p["src"]))
     names = sorted(out, key=lambda c: -len(c["name"]))
     for c in out:   # 자회사 배당수입에 비율을 곱한 총환원("수취할 배당수입 6.2조 … 배당수입의 60%") — 원문에 이름이 나온 수집대상 회사가 자회사
@@ -128,11 +128,11 @@ def since_of(r, date):
     return date - datetime.timedelta(days=1) if d else date
 
 def policy(ctx, fy):
-    """사업연도 fy 에 걸린 정책 줄 {(kind, slot, base): 줄} — 같은 칸은 사람 줄이 이기고, 그다음 회사가 처음 정한 때(since)가 늦은 것 —
+    """사업연도 fy 에 걸린 정책 줄 {(kind, slot, base): 줄} — 같은 칸은 사람 줄 > 리서치 줄이 이기고, 그다음 회사가 처음 정한 때(since)가 늦은 것 —
     해마다 내는 보고서가 옛 정책을 다시 적어도 새 정책을 못 덮음(같은 때면 공시가 늦은 것, 같은 날이면 접수번호 뒤 = 정정).
     상한만 있는 줄("최대 배당성향 40%", "총 주주환원 최대 5천억")은 수준이 아니라 칸을 다투지 않음 — 현금배당 총액만 상한이 범위로 쓰임, 고배당 표는 숫자 없음"""
     rows = sorted((p for p in ctx["policies"] if p["fy"][0] <= fy <= p["fy"][1] and (p["kind"] in ("cash", "high_div") or p.get("lo") is not None)),
-                  key=lambda p: (p["by"].startswith("사람"), p.get("since", p["date"]), p["date"], p["src"]))
+                  key=lambda p: (p["by"].startswith("사람"), p["by"].startswith("리서치"), p.get("since", p["date"]), p["date"], p["src"]))
     return {(p["kind"], p["slot"], p["base"]): p for p in rows}
 
 def evidence(ctx, fy):

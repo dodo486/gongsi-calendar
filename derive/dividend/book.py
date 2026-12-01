@@ -37,13 +37,14 @@ XL_SIGNALS = ("stated", "consensus_left", "spread", "repeat_last", "earn_up", "p
 def _signal_memo(ex, rules, inputs):
     """신호 칸 엑셀 메모 — ■ 쓴 정책 / ■ 계산(기본·공격) / ■ 읽었지만 계산에 안 쓴 정책 / ■ 쓴 재료. 값과 출처는 ':'·괄호, '−'는 빼기에만"""
     num = lambda xs: [f"{i}) {s}" for i, s in enumerate(xs, 1)]
-    parts = [["■ 쓴 정책"] + [f"{p['src']}\n  원문: \"{p['quote']}\"\n  읽은 값: {p['read']}" for p in ex.get("used", [])]] if ex.get("used") else []
+    seen = lambda p: f"\n  확인: {p['check']} — {p['note']}" if p.get("note") and p.get("check") in ("리서치 확인", "사람 확인") else ""   # 리서치·사람이 정한 근거
+    parts = [["■ 쓴 정책"] + [f"{p['src']}\n  원문: \"{p['quote']}\"\n  읽은 값: {p['read']}{seen(p)}" for p in ex.get("used", [])]] if ex.get("used") else []
     if ex.get("aggr_steps"):
         parts += [["■ 기본"] + num(ex["steps"]), [f"■ 공격 (해석: {' · '.join(rules)})"] + num(ex["aggr_steps"])]
     elif ex.get("steps"):
         parts += [["■ 계산"] + num(ex["steps"])]
     if ex.get("skipped"):
-        parts += [["■ 읽었지만 계산에 안 쓴 정책"] + [f"· {p['read']}: {p['why']}\n  ({p['src']})" for p in ex["skipped"]]]
+        parts += [["■ 읽었지만 계산에 안 쓴 정책"] + [f"· {p['read']}: {p['why']}\n  ({p['src']}){seen(p)}" for p in ex["skipped"]]]
     if inputs:
         parts += [["■ 쓴 재료"] + [f"{x['item']}: {x['value'] or '(' + x['status'] + ')'}\n  (출처: {x['src']})" for x in inputs]]
     return "\n\n".join("\n".join(p) for p in parts)
