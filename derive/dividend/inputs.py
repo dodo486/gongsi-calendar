@@ -50,7 +50,7 @@ def contexts():
         man, bot = {**mine["리서치"], **mine["사람"]}, mine["판독자"]
         rows = []
         for p in list(facts_.values()) + [{**p, "base": _base(p, said), "sig": policy_sig({**p, "base": _base(p, said)}), "said": [(p["date"], p["src"])]} for p in human.get(c["code"], [])]:
-            if man.get(p["sig"], {}).get("verdict") == "틀림":
+            if p["by"] == "공시 자동" and man.get(p["sig"], {}).get("verdict") == "틀림":   # 틀림 판정은 자동 판독 줄만 뺌 — 사람·리서치가 고쳐 넣은 줄은 내용이 같아도 남김
                 continue
             reads = bot.get(p["sig"], [])   # 판독자는 공시마다 판정 — 한 공시라도 맞음·빠짐(판독자도 읽은 사실)이면 확인됨, 전부 틀림이어야 다름
             check = ("사람 확인" if p["sig"] in mine["사람"] or p["by"].startswith("사람") else "리서치 확인" if p["sig"] in man or p["by"].startswith("리서치") else "판독자 확인" if any(d["verdict"] in ("맞음", "빠짐") for d in reads)
@@ -133,7 +133,7 @@ def policy(ctx, fy):
     상한만 있는 줄("최대 배당성향 40%", "총 주주환원 최대 5천억")은 수준이 아니라 칸을 다투지 않음 — 현금배당 총액만 상한이 범위로 쓰임, 고배당 표는 숫자 없음"""
     rows = sorted((p for p in ctx["policies"] if p["fy"][0] <= fy <= p["fy"][1] and (p["kind"] in ("cash", "high_div") or p.get("lo") is not None)),
                   key=lambda p: (p["by"].startswith("사람"), p["by"].startswith("리서치"), p.get("since", p["date"]), p["date"], p["src"]))
-    return {(p["kind"], p["slot"], p["base"]): p for p in rows}
+    return {(p["kind"], p["slot"], p["base"] + ("|" + "·".join(p["views"]) if p.get("views") else "")): p for p in rows}   # 해석(views)이 정해진 줄은 다른 칸 — 기본 줄을 안 덮음
 
 def evidence(ctx, fy):
     """이 사업연도에 결산배당이 있다고 볼 근거(문장) — 작년 결산배당, 회사 정책(배당을 할지 검토 중이면 그렇다고 붙임 — 가능성도 버리지 않음), 연간 컨센 DPS. 없으면 """""

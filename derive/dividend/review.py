@@ -61,7 +61,7 @@ def build():
         pols = ex.get("used", []) + ex.get("skipped", [])
         twin = {p["quote"] for p in pols if len({q["read"] for q in pols if q["quote"] == p["quote"]}) > 1}
         for p in pols:
-            if (p.get("open") or p["quote"] in twin) and (r["code"], p["sig"]) not in decided:
+            if (p.get("open") or p["quote"] in twin) and (r["code"], p["sig"]) not in decided and p.get("check") not in ("리서치 확인", "사람 확인"):
                 x = research.setdefault((r["code"], p["sig"]), {"code": r["code"], "name": r["name"], "sig": p["sig"], "read": p["read"], "src": p["src"], "quote": p["quote"],
                                                                  "why": "같은 원문을 다른 칸으로도 읽음" if p["quote"] in twin else p["why"], "rows": [], "impact": 0})
                 x["rows"].append(r["id"])

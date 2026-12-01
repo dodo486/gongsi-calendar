@@ -558,6 +558,11 @@ function xlChosen(){   // 고른 칸 + 고를 때 없던 새 칸(켬)
   const on = new Set(s?.on || []), all = new Set(s?.all || []);
   return new Set(BOOK.fields.filter(f=> !all.has(f.name) || on.has(f.name)).map(f=> f.name));
 }
+const XL_MEMO_KEY = "div.xlsx.memo";   // 엑셀 셀 메모 상자 크기(칸·줄) — 이 브라우저에만, 라이브러리가 전역 XL_MEMO 를 읽음
+function xlMemo(){
+  try{ const m = JSON.parse(localStorage.getItem(XL_MEMO_KEY) || "null"); if(m && m.cols > 0 && m.rows > 0) return m; }catch(_){}
+  return {cols: 9, rows: 31};
+}
 function openXlsxPicker(){   // 엑셀 칸 고르기 — 칸 목록은 장부(BOOK.fields)
   document.getElementById("xlsxPick")?.remove();
   const chosen = xlChosen(), groups = [...new Set(BOOK.fields.map(f=> f.group))];
@@ -568,6 +573,9 @@ function openXlsxPicker(){   // 엑셀 칸 고르기 — 칸 목록은 장부(BO
     <div style="margin:8px 0 2px;font-weight:600"><label><input type="checkbox" data-g="${esc(g)}"> ${esc(g)}</label></div>` +
     BOOK.fields.filter(f=> f.group === g).map(f=> `<label title="${esc(f.desc)}" style="display:block;margin-left:18px;color:var(--muted)">
       <input type="checkbox" data-f="${esc(f.name)}"${chosen.has(f.name) ? " checked" : ""}> <span style="color:var(--text)">${esc(f.name)}</span></label>`).join("")).join("") +
+    `<div style="margin-top:12px;font-weight:600">메모 상자 크기</div>
+     <div style="margin:4px 0 0 18px;color:var(--muted)">가로 <input type="number" id="xlMemoCols" min="2" max="30" value="${xlMemo().cols}" style="width:48px"> 칸 ·
+       세로 <input type="number" id="xlMemoRows" min="3" max="80" value="${xlMemo().rows}" style="width:48px"> 줄</div>` +
     `<div style="margin-top:12px;display:flex;gap:6px"><span class="chip xlsx" id="xlGo">엑셀 받기</span><span class="chip" id="xlReset">전부 켜기</span><span class="chip" id="xlClose">닫기</span></div>`;
   document.body.appendChild(box);
   const boxes = [...box.querySelectorAll("input[data-f]")];
@@ -583,7 +591,10 @@ function openXlsxPicker(){   // 엑셀 칸 고르기 — 칸 목록은 장부(BO
   }));
   box.querySelector("#xlReset").addEventListener("click", ()=> { boxes.forEach(x=> { x.checked = true; }); save(); });
   box.querySelector("#xlClose").addEventListener("click", ()=> box.remove());
-  box.querySelector("#xlGo").addEventListener("click", ()=> { const pick = new Set(boxes.filter(x=> x.checked).map(x=> x.dataset.f)); box.remove(); exportXlsx(pick); });
+  box.querySelectorAll("#xlMemoCols, #xlMemoRows").forEach(x=> x.addEventListener("change", ()=> {
+    try{ localStorage.setItem(XL_MEMO_KEY, JSON.stringify({cols: +box.querySelector("#xlMemoCols").value, rows: +box.querySelector("#xlMemoRows").value})); }catch(_){}
+  }));
+  box.querySelector("#xlGo").addEventListener("click", ()=> { const pick = new Set(boxes.filter(x=> x.checked).map(x=> x.dataset.f)); window.XL_MEMO = xlMemo(); box.remove(); exportXlsx(pick); });
   sync();
 }
 function exportXlsx(pick){
