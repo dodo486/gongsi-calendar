@@ -618,7 +618,7 @@ function exportXlsx(pick){
     }
   };
   const ws = XLSX.utils.json_to_sheet(rows);
-  const PICK = {fill:{fgColor:{rgb:"FFE699"}}, font:{bold:true}};   // 주당배당금으로 고른 신호·같은 값을 낸 신호 칸(장부 xl_pick)
+  const PICK = {fill:{fgColor:{rgb:"FFE699"}}, font:{bold:true}};   // 배당 범위로 고른 신호·같은 값을 낸 신호 칸(장부 xl_pick)
   const GROUP_HEAD = {"종목": "262626", "날짜": "C55A11", "금액": "1F4E78", "신호": "375623", "SP 시세": "7030A0", "근거": "595959", "재료": "7F7F7F"};   // 묶음마다 머리줄 색 — 날짜 주황·금액 파랑은 구분 칸 색 계열과 같게
   const headOf = f=> ({...HEAD, fill:{fgColor:{rgb:GROUP_HEAD[f.group]}}});
   paint(ws, (R, C)=> R===0 ? headOf(fields[C]) : fields[C].color ? {...CELL, ...COLOR[fields[C].color](picked[R-1]), font:{bold:true}}
@@ -638,12 +638,12 @@ function exportXlsx(pick){
     ["날짜 구분 칸 색", "뜻 — 날짜 구분 칸에 그 회차의 날짜 구분, 메모에 공시 링크 또는 '예상 기준일 날짜 — 그 날짜를 잡은 이유'. 색은 날짜가 얼마나 확실한지"],
     ...Object.entries(G).map(([k, g])=> [g.label, g.desc, k]),
     [],
-    ["금액 구분 칸 색", "뜻 — 금액 구분 칸에 그 숫자를 누가 냈나, 주당배당금 메모에 근거 문장. 색은 금액이 얼마나 확실한지"],
+    ["금액 구분 칸 색", "뜻 — 금액 구분 칸에 배당 범위를 가져온 신호 칸, 배당 범위 메모에 근거 문장. 색은 그 값을 낸 쪽이 얼마나 확실한지"],
     ...Object.entries(A).map(([k, g])=> [g.label, g.desc, "금액:" + k]),
     ["※ 기말", "결산배당은 결산기말, 분기배당은 분기말, 중간배당은 반기말 — 구분 칸에는 그 배당종류의 말로 적힘"],
     [],
     ["칸", "뜻 — 빨간 삼각형 칸에 마우스를 올리면 근거 메모"],
-    ["노란 칸", "그 회차 주당배당금으로 고른 신호와, 그와 같은 값을 낸 신호(신호 묶음 칸)"],
+    ["노란 칸", "그 회차 배당 범위로 고른 신호와, 그와 같은 값을 낸 신호(신호 묶음 칸)"],
     ...fields.filter(f=> f.desc).map(f=> [f.name, f.desc]),
     ["참고 공시 탭", "이 목록 종목들에 대해 배당 산출이 읽은 DART 공시 전부(2년치)와 정기보고서 배당 표 — 공시마다 읽어 낸 내용과 원문 링크"],
     [],

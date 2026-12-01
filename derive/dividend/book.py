@@ -30,11 +30,6 @@ XL_ID = [   # 엑셀 칸 (이름, 묶음, 뜻, 색 기준 date·amount, 폭, 값
     ("배당락 월물", "날짜", "배당락이 걸리는 주식선물 월물 = 배당락일 이후 첫 만기(매월 둘째 목요일)", None, 10, lambda r: r["ex_month"], None),
     ("날짜 구분", "날짜", "그 회차의 날짜가 얼마나 확실한지 — 설명 탭 날짜 구분 표, 칸 색도 그 표. 메모에 날짜 근거·사례", "date", 34, lambda r: r["grade_label"],
      lambda r: r.get("basis_text", "") + (f"\n\n사례: {r['case']}" if r.get("case") else "")),
-    ("주당배당금(원)", "금액", "우리 장부 금액(= 우리 기본) — 메모에 금액 근거·특별배당·실적 서프라이즈 가능성", None, 11,
-     lambda r: int(r["per_share"]) if str(r.get("per_share") or "").isdigit() else "",
-     lambda r: "\n\n".join(x for x in (r.get("amount_basis"), r.get("amount_special"), r.get("amount_surprise")) if x)),
-    ("금액 구분", "금액", "그 숫자를 누가 냈나 — 설명 탭 금액 구분 표, 칸 색도 그 표", "amount", 26,
-     lambda r: AMOUNT_GRADES.get(r.get("amount_grade"), {}).get("label", ""), lambda r: AMOUNT_GRADES.get(r.get("amount_grade"), {}).get("desc", "")),
 ]
 XL_SIGNALS = ("stated", "consensus_left", "spread", "repeat_last", "earn_up", "payout_eps")   # 신호 칸 순서 = 금액 구분 순서(회사 → 시장 → 과거 → 근거 약함)
 
@@ -146,13 +141,18 @@ def build():
         r["marks"] = [{"type": k, "date": r["confirm_date" if k == "buy" else "ex_date"], "group": n,
                        "title": f"{n} {r['name']} {money} {r['grade_label']}"} for k, n in names.items()]
     rows.sort(key=lambda r: (r["ex_date"], r["name"]))
-    ends = [k for k in RANGE if k != VIEWS[0]]   # 범위 끝(보수·공격) — 기본은 주당배당금 칸
+    ends = [k for k in RANGE if k != VIEWS[0]]   # 범위 끝(보수·공격) — 장부 금액(기본)과 다를 때만 범위로
     sig_col = lambda k: f"{NAMES[k]}(원)"   # 신호 값 칸 이름
     types = {s.__name__: t for s, t in SIGNALS}
-    xl = XL_ID + [("범위(원)", "금액", f"{'~'.join(ends)} — 기본(주당배당금)과 다를 때만. 메모에 그 끝이 나온 이유", None, 16,
-                   lambda r: "~".join(f"{g[k]:,}" for k in ends) if (g := r.get("amount_range")) and any(g[k] != g[VIEWS[0]] for k in ends) else "",
-                   lambda r: "\n\n".join(f"{k} {r['amount_range'][k]:,}원 — {w}" for k, w in r.get("amount_range_why", {}).items() if w))] \
-        + [(sig_col(k), "신호", f"{NAMES[k]} 신호({'·'.join(types[k])})가 낸 이번 회차 금액 그대로(우리 단위 맞추기·바닥 전) — 주당배당금으로 고른 신호와 그와 같은 값을 낸 신호는 칸을 칠함. "
+    per = lambda r: int(r["per_share"]) if str(r.get("per_share") or "").isdigit() else ""
+    xl = XL_ID + [("배당 범위(원)", "금액", f"우리 예상 금액 — 해석이 갈리면 {'~'.join(ends)}. 메모에 근거·범위 끝이 나온 이유·특별배당·실적 서프라이즈 가능성", None, 16,
+                   lambda r: "~".join(f"{g[k]:,}" for k in ends) if (g := r.get("amount_range")) and any(g[k] != g[VIEWS[0]] for k in ends) else per(r),
+                   lambda r: "\n\n".join(x for x in (r.get("amount_basis"), *(f"{k} {r['amount_range'][k]:,}원 — {w}" for k, w in r.get("amount_range_why", {}).items() if w),
+                                                     r.get("amount_special"), r.get("amount_surprise")) if x)),
+                  ("금액 구분", "금액", "배당 범위를 가져온 신호 칸(노란 칸) — 색은 그 값을 낸 쪽의 확실도(설명 탭 금액 구분 표). 메모에 그 확실도 뜻", "amount", 20,
+                   lambda r: f"[{AMOUNT_GRADES[r['amount_grade']]['tag']}] {NAMES[r['amount_pick']] if r.get('amount_pick') else r['amount_grade']}" if r.get("amount_grade") in AMOUNT_GRADES else "",
+                   lambda r: AMOUNT_GRADES.get(r.get("amount_grade"), {}).get("desc", ""))] \
+        + [(sig_col(k), "신호", f"{NAMES[k]} 신호({'·'.join(types[k])})가 낸 이번 회차 금액 그대로(우리 단위 맞추기·바닥 전) — 배당 범위로 고른 신호와 그와 같은 값을 낸 신호는 칸을 칠함. "
                                  "메모에 근거와 쓴 재료", None, 12, lambda r, k=k: r.get("amount_raw", {}).get(k, ""),
             lambda r, k=k: "\n\n".join([c["basis"] for c in r.get("amount_signals") or [] if c["signal"] == k]
                                        + ["\n".join(f"{x['item']}: {x['value'] or '(' + x['status'] + ')'} — {x['src']}" for x in r.get("amount_inputs", []) if x["item"] in USES[k])]))
@@ -160,8 +160,9 @@ def build():
     for r in rows:
         r["xl"] = {name: get(r) for name, *_, get, _ in xl}
         r["xl_memo"] = {name: m for name, *_, note in xl if note and (m := note(r))}   # 엑셀 셀 메모 — 그 값의 근거
-        v = r["xl"][sig_col(r["amount_pick"])] if r.get("amount_pick") else ""
-        r["xl_pick"] = [sig_col(s.__name__) for s, _ in SIGNALS if v != "" and r["xl"][sig_col(s.__name__)] == v]   # 고른 신호 칸 + 같은 값을 낸 신호 칸 — 엑셀이 칠함
+        src = r.get("amount_from", [])
+        vals = {r["xl"][sig_col(k)] for k in src} - {""}
+        r["xl_pick"] = [sig_col(k) for k in XL_SIGNALS if k in src or r["xl"][sig_col(k)] in vals]   # 배당 범위를 낸 신호 칸 + 같은 값을 낸 신호 칸 — 엑셀이 칠함
 
     today = today.isoformat()
     nxt = next((d for d in exps if d > today), "")

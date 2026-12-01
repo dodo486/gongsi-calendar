@@ -296,6 +296,7 @@ def estimate(x, med):
     empty = (f"작년({fy - 1}) 결산배당 안 함 — 올해 근거({x['evidence'] or '없음'})로는 금액을 못 정함" if final and x["last_final"] == 0 else "금액 이력 없음")
     return {"per_share": str(best["value"]) if best else "", "amount_route": route, "amount_range": span, "amount_rules": st["rules"] if ranged else [], "amount_raw": raws,
             "amount_basis": f"{best['basis']} [{route}]" + (" · " + " ~ ".join(f"{k} {v:,}원" for k, v in span.items()) + f"({st['aggr_why']})" if ranged else "") if best else empty,
+            "amount_from": list(dict.fromkeys(k for k in (chosen, calm if calm and cands[calm]["value"] < best["value"] else None, "stated" if ranged else None) if k)),   # 범위(기본·보수·공격)를 낸 신호
             "amount_range_why": {"보수": f"회사 정책 빼고 고른 {cands[calm]['name']}: {cands[calm]['basis']}" if calm and cands[calm]["value"] < best["value"] else "",
                                  "공격": f"갈린 해석 {' · '.join(st['rules'])} — {st['aggr_why']}"} if ranged else {},
             "amount_special": special, "amount_surprise": surprise,
