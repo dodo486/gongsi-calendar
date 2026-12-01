@@ -589,7 +589,7 @@ function openXlsxPicker(){   // 엑셀 칸 고르기 — 칸 목록은 장부(BO
 function exportXlsx(pick){
   const from = dISO(calendar.view.currentStart);
   const G = BOOK.grades;
-  const picked = ROWS.filter(e=> shown(e) && e.ex_date >= from);
+  const picked = ROWS.filter(e=> shown(e) && e.ex_date >= from).sort((a, b)=> (b.mktcap || 0) - (a.mktcap || 0));   // 시가총액 큰 것부터
   const fields = BOOK.fields.filter(f=> pick.has(f.name));
   if(!fields.length){ alert("뽑을 칸을 하나 이상 고르세요."); return; }
   const rows = picked.map(e=> Object.fromEntries(fields.map(f=> [f.name, (e.xl || {})[f.name] ?? ""])));
@@ -625,6 +625,7 @@ function exportXlsx(pick){
                      : (picked[R-1].xl_pick || []).includes(fields[C].name) ? {...CELL, ...PICK} : CELL);
   const memo = (sheet, R, C, note)=> { if(note){ const c = sheet[XLSX.utils.encode_cell({r:R, c:C})]; c.c = [{a:"배당", t:note}]; c.c.hidden = true; } };   // 셀 메모
   fields.forEach((f, C)=> memo(ws, 0, C, f.desc));   // 머리줄 메모 = 칸 뜻
+  picked.forEach((e, i)=> fields.forEach((f, C)=> memo(ws, i + 1, C, (e.xl_memo || {})[f.name])));   // 값 메모 = 그 값이 나온 이유(장부 xl_memo)
   ws["!cols"] = fields.map(f=> ({wch: f.width}));
   ws["!autofilter"] = {ref: ws["!ref"]};
   const S = BOOK.summary;   // 요약 탭 — 한 줄에 판단, 근거는 셀 메모(장부 xs = [값, 메모])

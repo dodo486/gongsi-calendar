@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 from core import universe, store
 from ingest.parsers import dividend as dv, earn_sched as es, capital as cap, corporate as co, kind as kd
-from ingest.feeds import acc_mt, naver_cons, kind_highdiv, kind_dividend, index_pdf, naver_fin, kind_treasury, rate
+from ingest.feeds import acc_mt, naver_cons, kind_highdiv, kind_dividend, index_pdf, naver_fin, kind_treasury, rate, mktcap
 from ingest import coverage
 from ingest.parsers import policy_llm
 
@@ -96,6 +96,7 @@ FEEDS = [
     Feed("kind_highdiv", "day", kind_highdiv.run),
     Feed("kind_dividend", "day", kind_dividend.run),
     Feed("rates", "day", rate.run),
+    Feed("mktcap", "day", mktcap.run),
     Feed("policy_read", "pass", _policy_read, after_docs=True),   # 계획서·주주환원 공시 정책 줄 LLM 판독 — 새 글만
     Feed("doc_coverage", "pass", lambda: coverage.run(DOCS), after_docs=True),   # 빠뜨린 공시·못 읽은 숫자·정답 묶음 — 공시를 다 받은 뒤
 ]

@@ -306,6 +306,8 @@ def estimate(x, med):
     return {"per_share": str(best["value"]) if best else "", "amount_route": route, "amount_range": span, "amount_rules": st["rules"] if ranged else [], "amount_raw": raws,
             "amount_detail": {k: v for c in got.values() if c and "detail" in c for k, v in c["detail"].items()},
             "amount_basis": f"{best['basis']} [{route}]" + (" · " + " ~ ".join(f"{k} {v:,}원" for k, v in span.items()) + f"({st['aggr_why']})" if ranged else "") if best else empty,
+            "amount_range_why": {"보수": f"회사 정책 빼고 고른 {cands[calm]['name']}: {cands[calm]['basis']}" if calm and cands[calm]["value"] < best["value"] else "",
+                                 "공격": f"갈린 해석 {' · '.join(st['rules'])} — {st['aggr_why']}"} if ranged else {},
             "amount_special": special, "amount_surprise": surprise,
             "amount_signals": [{k: c[k] for k in ("signal", "name", "value", "basis", "grade")} for c in cands.values()],
             "amount_cands": " · ".join(f"{c['name']} {c['value']:,}원" for c in cands.values()),

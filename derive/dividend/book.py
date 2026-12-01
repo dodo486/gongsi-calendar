@@ -24,6 +24,7 @@ XL_ID = [   # 엑셀 칸 (이름, 묶음, 뜻, 처음 켜 둠, 색 기준 date·
     ("종목코드", "종목", "A + 6자리 종목코드", True, None, 9, lambda r: "A" + r["code"]),
     ("종목명", "종목", "", True, None, 16, lambda r: r["name"]),
     ("시장", "종목", "KP 코스피 / KQ 코스닥", False, None, 5, lambda r: {"KOSPI": "KP", "KOSDAQ": "KQ"}.get(r["market"], r["market"])),
+    ("시가총액(억원)", "종목", "오늘 시가총액 — 엑셀은 이 순서(큰 것부터)로 뽑음", True, None, 12, lambda r: r["mktcap"] or ""),
     ("배당종류", "종목", "", True, None, 9, lambda r: r.get("div_type", "")),
     ("회차", "종목", "사업연도 · 분기", False, None, 9, lambda r: r.get("quarter", "")),
     ("배당락일(T-1)", "날짜", "이날부터 사면 배당 없음 — 주가가 통상 배당액만큼 빠짐", True, None, 13, lambda r: r["ex_date"]),
@@ -135,9 +136,11 @@ def build():
                          "headline": f"예상 기준일 {_md(p['record_date'])} — {p['reason']}",
                          "basis_text": f"예상 기준일 {_md(p['record_date'])} — {p['reason']} / {p['why']} / 날짜 근거: {p['anchor']}"})
 
+    cap = store.load("mktcap").get("cap", {})   # 시가총액(원) — ingest/feeds/mktcap
     for r in rows:
         t, g = r.get("div_type", ""), GRADES[r["grade"]]
         r["id"] = f"{r['code']}|{t}|{r['record_date']}"
+        r["mktcap"] = round(cap[r["code"]] / 1e8) if r["code"] in cap else None   # 억원
         r["confirm_date"], r["ex_date"] = t_minus(r["record_date"], 2), t_minus(r["record_date"], 1)
         r["grade_label"] = _label(r["grade"], t)
         r["rank"] = g["rank"]
@@ -163,8 +166,6 @@ def build():
     xl = XL_ID + [(f"우리 {k}(원)", "금액", d + f" — {book_view}(주당배당금)과 같으면 빈칸", True, None, 12,
                    lambda r, k=k: "" if (g := r.get("amount_range", {})).get(k) == g.get(book_view) else g.get(k, ""))
                   for k, d in RANGE.items() if k != book_view] \
-        + [("갈린 해석", "금액", "범위를 만든 해석 규칙 — 설명 탭 해석 규칙 표. 실제 배당이 나오면 규칙마다 기본·공격 중 어느 쪽이 맞았나 채점", False, None, 18,
-            lambda r: " · ".join(r.get("amount_rules", [])))] \
         + [(sig_col(k), "신호", f"{NAMES[k]} 신호({'·'.join(types[k])})가 낸 이번 회차 금액 그대로(우리 단위 맞추기·바닥 전) — 주당배당금으로 고른 신호와 그와 같은 값을 낸 신호는 칸을 칠함",
             k in COMPARE or k in picked, None, 12, lambda r, k=k: r.get("amount_raw", {}).get(k, "")) for k in XL_SIGNALS] \
         + [(k, "SP 시세", d, on, None, 16, lambda r, k=k: r.get("amount_detail", {}).get(k, "")) for k, (d, on) in SPREAD_DETAIL.items()] \
@@ -177,6 +178,7 @@ def build():
            for i in items]
     for r in rows:
         r["xl"] = {name: get(r) for name, *_, get in xl}
+        r["xl_memo"] = {"주당배당금(원)": r.get("amount_basis", ""), **{f"우리 {k}(원)": w for k, w in r.get("amount_range_why", {}).items()}}   # 엑셀 셀 메모 — 그 값이 나온 이유
         v = r["xl"][sig_col(r["amount_pick"])] if r.get("amount_pick") else ""
         r["xl_pick"] = [sig_col(s.__name__) for s, _ in SIGNALS if v != "" and r["xl"][sig_col(s.__name__)] == v]   # 고른 신호 칸 + 같은 값을 낸 신호 칸 — 엑셀이 칠함
     sig = lambda r, k: next((c for c in r.get("amount_signals") or [] if c["signal"] == k), None)
@@ -186,13 +188,14 @@ def build():
     xs = [   # 요약 탭 칸 (이름, 묶음, 뜻, 폭, 색 기준, 값, 셀 메모) — 판단에 같이 보는 것을 한 칸에, 근거는 메모
         ("종목코드", "종목", "A + 6자리 종목코드", 9, None, lambda r: "A" + r["code"], lambda r: ""),
         ("종목명", "종목", "", 16, None, lambda r: r["name"], lambda r: ""),
+        ("시가총액(억원)", "종목", "오늘 시가총액 — 엑셀은 이 순서(큰 것부터)로 뽑음", 12, None, lambda r: r["mktcap"] or "", lambda r: ""),
         ("배당", "종목", "배당종류 · 회차", 16, None, lambda r: f"{r.get('div_type', '').replace('배당', '')} {r.get('quarter', '')}", lambda r: ""),
         ("배당락", "날짜", "배당락일 · 배당락 월물", 14, None, lambda r: f"{r['ex_date'][5:].replace('-', '/')} · {r['ex_month'][2:4]}{r['ex_month'][5:7]}물" if r["ex_month"] else r["ex_date"][5:],
          lambda r: f"배당매수일 {r['confirm_date']} · 기준일 {r['record_date']} · {r['after_expiry']}"),
         ("날짜 확실도", "날짜", "날짜 구분 태그 — 메모에 구분 전체와 날짜 근거", 14, "date", lambda r: f"[{GRADES[r['grade']]['tag']}]", lambda r: f"{r['grade_label']}\n{r.get('basis_text', '')}"),
         ("우리 금액", "금액", "장부 주당배당금(원), 범위가 있으면 (보수~공격) — 메모에 금액 근거", 18, None,
          lambda r: "" if base(r) is None else f"{base(r):,}" + (f" ({g['보수']:,}~{g['공격']:,})" if (g := r.get("amount_range") or {}) and (g["보수"], g["공격"]) != (base(r), base(r)) else ""),
-         lambda r: r.get("amount_basis", "")),
+         lambda r: r.get("amount_basis", "") + "".join(f"\n\n{k} {r['amount_range'][k]:,}원 — {w}" for k, w in r.get("amount_range_why", {}).items() if w)),
         ("금액 확실도", "금액", "금액 구분 태그 · 구분 — 메모에 구분 뜻", 20, "amount",
          lambda r: f"[{AMOUNT_GRADES[k]['tag']}] {k}" if (k := r.get("amount_grade")) in AMOUNT_GRADES else "", lambda r: AMOUNT_GRADES.get(r.get("amount_grade"), {}).get("desc", "")),
         ("컨센", "신호", "네이버 연간 주당배당금 컨센으로 낸 이번 회차 금액 · 기관 수 — 메모에 근거", 16, None,
