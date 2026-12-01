@@ -621,8 +621,18 @@ function exportXlsx(pick){
                      : (picked[R-1].xl_pick || []).includes(fields[C].name) ? {...CELL, ...PICK} : CELL);
   ws["!cols"] = fields.map(f=> ({wch: f.width}));
   ws["!autofilter"] = {ref: ws["!ref"]};
+  const S = BOOK.summary;   // 요약 탭 — 한 줄에 판단, 근거는 셀 메모(장부 xs = [값, 메모])
+  const ss0 = XLSX.utils.aoa_to_sheet([S.map(f=> f.name), ...picked.map(e=> S.map(f=> (e.xs || {})[f.name]?.[0] ?? ""))]);
+  paint(ss0, (R, C)=> R===0 ? HEAD : S[C].color ? {...CELL, ...COLOR[S[C].color](picked[R-1]), font:{bold:true}} : CELL);
+  picked.forEach((e, i)=> S.forEach((f, C)=> {
+    const note = (e.xs || {})[f.name]?.[1];
+    if(note){ const c = ss0[XLSX.utils.encode_cell({r:i + 1, c:C})]; c.c = [{a:"배당", t:note}]; c.c.hidden = true; }
+  }));
+  ss0["!cols"] = S.map(f=> ({wch: f.width}));
+  ss0["!autofilter"] = {ref: ss0["!ref"]};
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "배당");
+  XLSX.utils.book_append_sheet(wb, ss0, "요약");
+  XLSX.utils.book_append_sheet(wb, ws, "상세");
   // 설명 탭 — 구분·칸 뜻. 장부의 구분 표를 그대로 씀
   const guide = [
     ["태그", "뜻 — 날짜 구분·금액 구분 이름 앞 [ ] 는 얼마나 확실한지"],
@@ -635,7 +645,10 @@ function exportXlsx(pick){
     ...Object.entries(A).map(([k, g])=> [g.label, g.desc, "금액:" + k]),
     ["※ 기말", "결산배당은 결산기말, 분기배당은 분기말, 중간배당은 반기말 — 구분 칸에는 그 배당종류의 말로 적힘"],
     [],
-    ["칸", "뜻"],
+    ["칸", "뜻 — 요약 탭 (빨간 삼각형 칸에 마우스를 올리면 근거 메모)"],
+    ...S.map(f=> [f.name, f.desc]),
+    [],
+    ["칸", "뜻 — 상세 탭"],
     ["노란 칸", "그 회차 주당배당금으로 고른 신호와, 그와 같은 값을 낸 신호(신호 묶음 칸)"],
     ...fields.filter(f=> f.desc).map(f=> [f.name, f.desc]),
     ["참고 공시 탭", "이 목록 종목들에 대해 배당 산출이 읽은 DART 공시 전부(2년치)와 정기보고서 배당 표 — 공시마다 읽어 낸 내용과 원문 링크"],

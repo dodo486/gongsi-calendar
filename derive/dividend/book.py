@@ -179,12 +179,41 @@ def build():
         r["xl"] = {name: get(r) for name, *_, get in xl}
         v = r["xl"][sig_col(r["amount_pick"])] if r.get("amount_pick") else ""
         r["xl_pick"] = [sig_col(s.__name__) for s, _ in SIGNALS if v != "" and r["xl"][sig_col(s.__name__)] == v]   # 고른 신호 칸 + 같은 값을 낸 신호 칸 — 엑셀이 칠함
+    sig = lambda r, k: next((c for c in r.get("amount_signals") or [] if c["signal"] == k), None)
+    base = lambda r: int(r["per_share"]) if str(r.get("per_share") or "").isdigit() else None
+    sp = lambda r: s["value"] if (s := sig(r, "spread")) else None
+    pct = lambda a, b: f"{(a - b) / b:+.0%}" if a is not None and b else ""
+    xs = [   # 요약 탭 칸 (이름, 뜻, 폭, 색 기준, 값, 셀 메모) — 판단에 같이 보는 것을 한 칸에, 근거는 메모
+        ("종목", "종목명 + 코드", 20, None, lambda r: f"{r['name']} A{r['code']}", lambda r: ""),
+        ("배당", "배당종류 · 회차", 16, None, lambda r: f"{r.get('div_type', '').replace('배당', '')} {r.get('quarter', '')}", lambda r: ""),
+        ("배당락", "배당락일 · 배당락 월물", 14, None, lambda r: f"{r['ex_date'][5:].replace('-', '/')} · {r['ex_month'][2:4]}{r['ex_month'][5:7]}물" if r["ex_month"] else r["ex_date"][5:],
+         lambda r: f"배당매수일 {r['confirm_date']} · 기준일 {r['record_date']} · {r['after_expiry']}"),
+        ("날짜 확실도", "날짜 구분 태그 — 메모에 구분 전체와 날짜 근거", 14, "date", lambda r: f"[{GRADES[r['grade']]['tag']}]", lambda r: f"{r['grade_label']}\n{r.get('basis_text', '')}"),
+        ("우리 금액", "장부 주당배당금(원), 범위가 있으면 (보수~공격) — 메모에 금액 근거", 18, None,
+         lambda r: "" if base(r) is None else f"{base(r):,}" + (f" ({g['보수']:,}~{g['공격']:,})" if (g := r.get("amount_range") or {}) and (g["보수"], g["공격"]) != (base(r), base(r)) else ""),
+         lambda r: r.get("amount_basis", "")),
+        ("금액 확실도", "금액 구분 태그 · 구분 — 메모에 구분 뜻", 20, "amount",
+         lambda r: f"[{AMOUNT_GRADES[k]['tag']}] {k}" if (k := r.get("amount_grade")) in AMOUNT_GRADES else "", lambda r: AMOUNT_GRADES.get(r.get("amount_grade"), {}).get("desc", "")),
+        ("컨센", "네이버 연간 주당배당금 컨센으로 낸 이번 회차 금액 · 기관 수 — 메모에 근거", 16, None,
+         lambda r: f"{c['value']:,} · " + next((x["value"] for x in r.get("amount_inputs", []) if x["item"] == "컨센 기관 수"), "") if (c := sig(r, "consensus_left")) else "",
+         lambda r: (c := sig(r, "consensus_left")) and c["basis"] or ""),
+        ("SP 내재", "스프레드 내재 배당 · 체결(계약) 또는 매도호가(하한) — 메모에 SP 시세", 18, None,
+         lambda r: "" if sp(r) is None else f"{sp(r):,} · " + (f"체결 {v:,.0f}" if (v := r.get("amount_detail", {}).get("SP 거래량(계약)")) else "매도호가"),
+         lambda r: "\n".join(f"{k}: {v}" for k, v in r.get("amount_detail", {}).items()) + ("\n" + s["basis"] if (s := sig(r, "spread")) else "")),
+        ("시장 대비", "SP 내재가 우리 금액보다 몇 % 높은가", 10, None, lambda r: pct(sp(r), base(r)), lambda r: ""),
+        ("다른 신호", "나머지 신호 금액 — 메모에 신호별 근거", 40, None,
+         lambda r: " · ".join(f"{NAMES[k]} {c['value']:,}" for k in XL_SIGNALS if k not in ("consensus_left", "spread") and (c := sig(r, k))),
+         lambda r: "\n".join(f"{NAMES[k]}: {c['basis']}" for k in XL_SIGNALS if k not in ("consensus_left", "spread") and (c := sig(r, k)))),
+    ]
+    for r in rows:
+        r["xs"] = {name: [get(r), note(r)] for name, _, _, _, get, note in xs}
 
     today = today.isoformat()
     nxt = next((d for d in exps if d > today), "")
     payload = {"generated_at": stamp(), "today": today,
                "tags": TAGS, "amount_grades": AMOUNT_GRADES,
                "fields": [{"name": n, "group": g, "desc": d, "on": on, "color": c, "width": w} for n, g, d, on, c, w, _ in xl],
+               "summary": [{"name": n, "desc": d, "width": w, "color": c} for n, d, w, c, _, _ in xs],
                "amount_logic": {"signals": [{"name": NAMES[s.__name__], "types": types} for s, types in SIGNALS], "interpret": {k: v["desc"].format(**v) for k, v in INTERPRET.items()},
                                 "range": RANGE, "steps": STEPS},
                "grades": {k: {**g, **{f: g[f].format(end="기말") for f in ("label", "desc", "rule")}} for k, g in GRADES.items()}, "next_expiry": nxt,
