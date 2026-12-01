@@ -623,15 +623,15 @@ function exportXlsx(pick){
   const headOf = f=> ({...HEAD, fill:{fgColor:{rgb:GROUP_HEAD[f.group]}}});
   paint(ws, (R, C)=> R===0 ? headOf(fields[C]) : fields[C].color ? {...CELL, ...COLOR[fields[C].color](picked[R-1]), font:{bold:true}}
                      : (picked[R-1].xl_pick || []).includes(fields[C].name) ? {...CELL, ...PICK} : CELL);
+  const memo = (sheet, R, C, note)=> { if(note){ const c = sheet[XLSX.utils.encode_cell({r:R, c:C})]; c.c = [{a:"배당", t:note}]; c.c.hidden = true; } };   // 셀 메모
+  fields.forEach((f, C)=> memo(ws, 0, C, f.desc));   // 머리줄 메모 = 칸 뜻
   ws["!cols"] = fields.map(f=> ({wch: f.width}));
   ws["!autofilter"] = {ref: ws["!ref"]};
   const S = BOOK.summary;   // 요약 탭 — 한 줄에 판단, 근거는 셀 메모(장부 xs = [값, 메모])
   const ss0 = XLSX.utils.aoa_to_sheet([S.map(f=> f.name), ...picked.map(e=> S.map(f=> (e.xs || {})[f.name]?.[0] ?? ""))]);
   paint(ss0, (R, C)=> R===0 ? headOf(S[C]) : S[C].color ? {...CELL, ...COLOR[S[C].color](picked[R-1]), font:{bold:true}} : CELL);
-  picked.forEach((e, i)=> S.forEach((f, C)=> {
-    const note = (e.xs || {})[f.name]?.[1];
-    if(note){ const c = ss0[XLSX.utils.encode_cell({r:i + 1, c:C})]; c.c = [{a:"배당", t:note}]; c.c.hidden = true; }
-  }));
+  S.forEach((f, C)=> memo(ss0, 0, C, f.desc));
+  picked.forEach((e, i)=> S.forEach((f, C)=> memo(ss0, i + 1, C, (e.xs || {})[f.name]?.[1])));
   ss0["!cols"] = S.map(f=> ({wch: f.width}));
   ss0["!autofilter"] = {ref: ss0["!ref"]};
   const wb = XLSX.utils.book_new();
