@@ -16,7 +16,7 @@ from derive.dividend.facts import (GROUP, SEASON_DAYS, TREASURY_FROM, share_fact
 
 CASH_SHARE_YEARS = 3   # 총환원 중 현금배당 비율 = 최근 이만큼 사업연도 KIND 총배당금액 ÷ (총배당금액 + 자사주 취득 금액)
 
-OVERRIDE = {"올해 순이익(EPS)": ("eps",), "작년 연간 DPS": ("prev", "prev_adj"), "작년 결산 몫": ("last_final",), "올해 이미 정한 배당": ("paid",),
+OVERRIDE = {"올해 순이익(EPS)": ("eps",), "작년 연간 DPS": ("prev_adj",), "작년 결산 몫": ("last_final",), "올해 이미 정한 배당": ("paid",),
             "주식 수": ("shares",), "연간 컨센 DPS": ("cons_dps",), "현금 몫(총환원 중 배당)": ("share",)}   # 사람이 고칠 수 있는 재료 → 계산용 값 칸
 
 
@@ -267,7 +267,7 @@ def for_amount(ctx, t, fy, rec, today):
          "ni_hist": [x for f in range(fy - 5, fy) if (x := owner_ni(ctx, f)[0]) and x > 0],
          "cons_n": cons.get("기관수", 0), "cons_day": cons_day, "cons_news": news if c_dps and news and news > c_dps["date"] else None,
          "special_seen": any(r["special"] for r in rounds) or any(spiked(fin[:i], y) for i, y in enumerate(fin) if i),
-         "prev": annual_dps(ctx, fy - 1), "prev_adj": last_annual(ctx, fy, rec),
+         "prev_adj": last_annual(ctx, fy, rec),
          "last_final": last, "last_adj": last_adj,
          "reg_now": reg_now, "reg_last": reg_last, "started": started,
          "left": max(len({r["q"] for r in rounds if r["fy"] == fy - 1 and r["dps"] and r["q"] > done}), 1),
@@ -294,7 +294,7 @@ def for_amount(ctx, t, fy, rec, today):
         row("올해 순이익(EPS)", f"{eps:,.0f}원" if eps > 0 else "", "있음" if eps > 0 else "없음", v["eps_txt"]),
         row("올해 지배순이익", f"{ni / 1e8:,.0f}억" if ni is not None else "", "있음" if ni is not None else "모름", ni_txt),
         row("과거 배당성향(3년)", " · ".join(f"{y} {x:g}%" for y, x in payouts.items()), "있음" if len(pays) == 3 else "모름" if pays else "없음", "네이버 현금배당성향(지배 기준)"),
-        row("작년 연간 DPS", f"{v['prev']:,.0f}원" if v["prev"] else "", "있음" if v["prev"] else "없음", "KIND 배당정보·공시 회차"),
+        row("작년 연간 DPS", f"{v['prev_adj']:,.0f}원" if v["prev_adj"] else "", "있음" if v["prev_adj"] else "없음", "KIND 배당정보·공시 회차"),
         row("작년 결산 몫", f"{v['last_final']:,.0f}원" if v["last_final"] else "", "있음" if v["last_final"] else "안 함" if v["last_final"] == 0 else "모름",
             "결산 공시 회차·KIND 배당정보"),
         row("올해 이미 정한 배당", f"{v['paid']:,.0f}원" if known_p else "", "있음" if known_p else "모름", p_txt),

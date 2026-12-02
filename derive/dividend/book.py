@@ -31,7 +31,7 @@ XL_ID = [   # 엑셀 칸 (이름, 묶음, 뜻, 색 기준 date·amount, 폭, 값
     ("날짜 구분", "날짜", "그 회차의 날짜가 얼마나 확실한지 — 설명 탭 날짜 구분 표, 칸 색도 그 표. 메모에 날짜 근거·사례", "date", 34, lambda r: r["grade_label"],
      lambda r: r.get("basis_text", "") + (f"\n\n사례: {r['case']}" if r.get("case") else "")),
 ]
-XL_SIGNALS = ("stated", "consensus_left", "spread", "repeat_last", "earn_up", "payout_eps")   # 신호 칸 순서 = 금액 구분 순서(회사 → 시장 → 과거 → 근거 약함)
+XL_SIGNALS = ("stated", "consensus_left", "spread", "repeat_last", "earn_up", "payout_eps")   # 신호 칸 순서 = 금액 구분 순서(회사 → 시장 → 과거 → 참고)
 
 
 def _signal_memo(ex, rules, inputs):
