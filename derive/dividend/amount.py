@@ -28,7 +28,7 @@ VIEWS = tuple(k for k in RANGE if k != "보수")   # 해석 = 범위 끝 중 회
 STEPS = ("신호 — 이력(방식 배율)·회사 정책(해석마다)·컨센이 각자 값을 냄, 성향×이익·SP 내재배당은 참고",
          "이번 회차로(this_round) — 연간 값은 올해 이미 정한 배당을 빼고 남은 회차 수로 나눔",
          "우리 값 — 회사가 금액을 밝혔으면 그 금액, 아니면 이력 값과 바닥(회사 정책·그해 분기·중간 금액) 중 큰 값, 직전 금액 단위로 맞춤",
-         f"시장 대조 — 믿을 만한 컨센(결산·기관 {CONS_MIN}곳 이상·{CONS_DAYS}일 안)이 있고 그 뒤 회사 공시가 없으면 컨센(우리 값과 {DOUBT:.0%} 넘게 다르면 확인 목록), 아니면 우리 값")   # 금액 단계 — 장부·엑셀은 이 표를 읽음
+         f"시장 대조 — 믿을 만한 컨센(결산·기관 {CONS_MIN}곳 이상·{CONS_DAYS}일 안)이 있고 그 뒤 회사 공시가 없으면 컨센 — 바닥(회사 정책 계산·그해 분기·중간 금액) 아래면 바닥(우리 값과 {DOUBT:.0%} 넘게 다르면 확인 목록), 아니면 우리 값")   # 금액 단계 — 장부·엑셀은 이 표를 읽음
 
 
 AMOUNT_GRADES = {   # 금액 구분 = 그 숫자를 누가 냈나. 날짜 구분(date.GRADES)과 같은 태그. 장부·화면·엑셀은 이 표만 읽음
@@ -363,7 +363,8 @@ def estimate(x):
     stale = c and (not c["day"] or (x["asof"] - c["day"]).days > CONS_DAYS)
     distrust = next((why for bad, why in ((not final, "컨센 경로는 결산만"), (c and c["n"] < CONS_MIN, f"컨센 기관 {c and c['n']}곳"), (stale, "컨센 기준일 오래됨")) if bad), "") if c else "컨센 없음"
     market = not told and c and cv > 0 and not distrust and not c["news"]
-    pick, value = (("round_floor", low) if low > cv else ("consensus_left", cv)) if market else (mine_pick, mine)
+    floor, floor_pick = max((low, "round_floor"), (pol if st and st.get("floor") else 0, "stated"))   # 바닥 — 회사 정책 계산은 과거 결산 70회 중 62회 실제가 그 위(천장으로는 39회 넘어 안 씀)
+    pick, value = ((floor_pick, floor) if floor > cv else ("consensus_left", cv)) if market else (mine_pick, mine)
     grade = "없음" if not value else "회사" if told and pick == "stated" else "시장" if pick == "consensus_left" and market else "우리 계산"
     check = (f"우리 값 {mine:,}원({NAMES[mine_pick]})이 컨센 {value:,}원과 {abs(mine - value) / value:.0%} 다름 — 컨센 뒤 회사 공시가 없어 컨센을 씀, 우리 재료(정책 줄·이익·주식 수) 확인"
              if market and mine and abs(mine - value) > DOUBT * value else "")
