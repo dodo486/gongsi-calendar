@@ -9,9 +9,9 @@ HORIZON_DAYS = 270
 
 
 def learn(ctxs, cut):
-    """수집대상 전체 통계 — 날짜 기본 간격(date.learn) · 금액 증가율(amount.learn), cut 전에 알던 것만"""
+    """수집대상 전체 통계 — 날짜 기본 간격(date.learn), cut 전에 알던 것만"""
     s = inputs.samples([inputs.view(c, cut) for c in ctxs])
-    return {"date": date.learn(s), "amount": amount.learn(s)}
+    return {"date": date.learn(s)}
 
 def one(ctx, t, fy, q, today, med):
     """한 회차 → (날짜 예측 + 금액 + 두 재료표, None) 또는 미실시면 (None, 사유). 금액 재료의 주식 수·분할 보정은 예상 기준일 기준"""
@@ -20,7 +20,7 @@ def one(ctx, t, fy, q, today, med):
     if miss:
         return None, miss
     a = inputs.for_amount(ctx, t, fy, to_date(p["record_date"]), today)
-    return {**p, "date_inputs": d["table"], **amount.estimate(a["v"], med["amount"]), "amount_inputs": a["table"]}, None
+    return {**p, "date_inputs": d["table"], **amount.estimate(a["v"]), "amount_inputs": a["table"]}, None
 
 def upcoming(ctx, today, med):
     """앞으로 올 배당 건 — 과거 회차가 맡은 분기마다, 그리고 결산 회차가 없어도 그 사업연도 결산 근거(작년 결산·회사 정책·컨센 DPS)가 있으면 결산.

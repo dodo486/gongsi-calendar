@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """배당 사실 — 저장소 → 종목별 사실(공시 회차·분할·정관 이력·주총·예고·실적발표 예정·회사 말·연간 배당(KIND)·재무제표). 공시 원문 그대로, 사람 판정·추정 없음"""
-import re, datetime, calendar, statistics
+import datetime, calendar, statistics
 from core import store, universe, futures
 from core.krx_cal import to_date, iso, ymd, days_ago, days_between
 from derive import earn_sched
@@ -141,7 +141,7 @@ def context(stock, entries, policy, acc, agm_records):
     for t, decided, record in (policy or {}).get("rows", []):
         record, decided = to_date(record), to_date(decided)
         if decided and record and decided < record - datetime.timedelta(days=180):
-            decided = None   # 회사 표 오기(확정일이 기준일보다 반년 넘게 앞섬 — 예: 2025-02-06 → 2026-02-28)
+            continue   # 회사 표 오기(확정일이 기준일보다 반년 넘게 앞섬 — 예: 2025-02-06 → 2026-02-28) — 어느 날짜가 틀렸는지 모름
         if record and (t, record) not in seen:
             add(t, record, decided, dps="", pay=None, src="정기보고서 표", rcept_no="", note=[], total=0)
             seen.add((t, record))
@@ -233,7 +233,7 @@ def contexts():
         pol[st] = latest and {**latest, "charter_hist": [{"date": p["rcept_dt"], "charter": p.get("charter") or {"결산": p["charter_text"]}}
                                                          for p in got if p.get("charter") or p.get("charter_text")]}
     acc = {s: int(m) for s, m in store.load("acc_mt").items() if str(m).isdigit()}
-    cons, nfin, tr = store.load("consensus"), store.load("naver_fin"), store.load("kind_treasury")
+    cons, nfin, tr, dart_sh = store.load("consensus"), store.load("naver_fin"), store.load("kind_treasury"), store.load("shares")
     trades, moves, buybacks = {}, {}, {}
     for x in tr.get("trd", {}).values():
         trades.setdefault((x["code"], x["name"]), []).append((to_date(x["date"]), x["how"], x["qty"]))
@@ -245,8 +245,8 @@ def contexts():
         rest = d["done"] - sum(q for _, q in dated) + (d["qty"] - d["done"] if end > datetime.date.today() else 0)
         moves.setdefault(d["code"], []).extend([{"date": day, "known": day, "delta": sign * q} for day, q in dated]
                                                + ([{"date": end, "known": known, "delta": sign * rest}] if rest > 0 else []))
-        if sign < 0 and d["qty"] and d.get("amount"):
-            buybacks.setdefault(d["code"], []).append({"year": known.year, "known": known, "amount": d["amount"] * min(d["done"] / d["qty"], 1)})
+        if sign < 0 and d.get("amount"):   # 신탁 계약은 신고 수량이 없음 — 계약 금액 전부
+            buybacks.setdefault(d["code"], []).append({"year": known.year, "known": known, "amount": d["amount"] * (min(d["done"] / d["qty"], 1) if d["qty"] else 1)})
     hd, kd = {}, {}
     for r in store.load("kind_highdiv").values():
         if "gone" not in r:
@@ -268,11 +268,21 @@ def contexts():
         c, ys = context(s, by.get(s, []), pol.get(s), acc.get(s), agm_records.get(s)), kd.get(s, {})
         agm = {a["fy"]: a["rcept"] for a in c["agms"] if a["kind"] == "agm_result" and a["regular"]}
         known = {fy: agm.get(fy, quarter_end(fy, 4, c["acc"]) + datetime.timedelta(days=AGM_DAYS)) for fy in ys}   # 그 결산 정기주총 결과 공시일, 없으면 법정 기한
+        counts = {**{to_date(d): {"n": x["n"], "dt": to_date(x["dt"]), "src": "정기보고서 유통주식 수(DART)"} for d, x in dart_sh.get(s, {}).get("dates", {}).items()},
+                  **{quarter_end(fy, 4, c["acc"]): {"n": r["total"] / r["dps"], "dt": known[fy], "src": "결산 총배당금액 ÷ 주당(KIND 배당정보)"}
+                     for fy, r in ys.items() if r["total"] and r["dps"]}}   # 같은 날이면 KIND 배당 기준
+        seen_n = sorted([(d, x["n"]) for d, x in counts.items()] + [(r["record"], r["total"] / int(r["dps"])) for r in c["rounds"] if r["total"] and r["dps"] and int(r["dps"])])
+        c["splits"] = [x for x in c["splits"] if not (max(x["factor"], 1 / x["factor"]) >= 2 and (b := [n for d, n in seen_n if d < x["effective"]])
+                                                      and (a := [n for d, n in seen_n if d > x["effective"]])
+                                                      and (a[0] / b[-1]) ** (1 if x["factor"] > 1 else -1) < max(x["factor"], 1 / x["factor"]) ** 0.5)]   # 분할·병합 뒤 주식 수가 안 바뀌었으면 실행 안 됨(철회)
+        for r in c["rounds"]:
+            if not r["dps"] and r["total"] and (n := [n for d, n in seen_n if d <= r["record"]]):   # 주당 칸이 빈 배당결정(감액배당 등) — 총액 ÷ 주식 수
+                r["dps"] = str(round(r["total"] / n[-1]))
         out.append({**c, "filed_since": since,
                     "cons": [{**x, "date": to_date(x["date"])} for x in cons.get(s, [])],
                     "years": {fy: {"dps": r["dps"] or 0, **{k: r[k] for k in ("payout", "total") if r[k] is not None}} for fy, r in ys.items()},
                     "years_known": known,
-                    "share_counts": {quarter_end(fy, 4, c["acc"]): {"n": r["total"] / r["dps"], "dt": known[fy]} for fy, r in ys.items() if r["total"] and r["dps"]},
+                    "share_counts": counts,
                     "earn": earn.get(s, []), "high_div": hd.get(s, {}),
                     "nfin": {k: {**r, "seen": to_date(r["seen"])} for k, r in nfin.get(s, {}).items()},
                     "treasury": sorted(moves.get(s, []), key=lambda m: m["date"]), "buybacks": buybacks.get(s, []),
@@ -363,10 +373,10 @@ def final_of(ctx, fy):
 
 def shares(ctx, rec):
     """기준일 rec 의 배당대상주식수(자사주 빠짐, 보통+종류) → (주, 쓴 원천) — 기준점 = 최근 배당결정(배당금총액 ÷ 주당 — 총액은 결정일 주식 수로 셈이라
-    결정이 기준일보다 앞선 선진화 회차는 결정일 기준)과 KIND 연간 총배당금액 ÷ 주당 중 더 최근 것,
+    결정이 기준일보다 앞선 선진화 회차는 결정일 기준)과 KIND 연간 총배당금액 ÷ 주당·DART 정기보고서 유통주식 수 중 더 최근 것,
     그 뒤 분할·병합·주식배당 배수, 그 뒤 rec 까지 자사주 변동(KIND 신고마다 체결된 수량은 체결일, 남은 신고 수량은 기간 끝 — 취득 −·처분 +). 소각은 이미 빠진 주식이라 안 봄. 모르면 0"""
     last = next((r for r in reversed(ctx["rounds"]) if r["total"] and r["dps"] and int(r["dps"])), None)
-    known = ([(min(d for d in (last["record"], last["decided"]) if d), last["total"] / int(last["dps"]), f"{iso(last['decided'])} 배당결정 총액 {last['total'] / 1e8:,.0f}억 ÷ 주당 {int(last['dps']):,}원")] if last else [])         + [(d, x["n"], f"{iso(d)} 결산 총배당금액 ÷ 주당(KIND 배당정보)") for d, x in ctx["share_counts"].items()]
+    known = ([(min(d for d in (last["record"], last["decided"]) if d), last["total"] / int(last["dps"]), f"{iso(last['decided'])} 배당결정 총액 {last['total'] / 1e8:,.0f}억 ÷ 주당 {int(last['dps']):,}원")] if last else [])         + [(d, x["n"], f"{iso(d)} {x['src']}") for d, x in ctx["share_counts"].items()]
     if not known:
         return 0, ""
     d, n, src = max(known, key=lambda k: k[0])
@@ -391,13 +401,45 @@ def nf(ctx, basis, freq, fy, q, item):
     v = r and r["v"].get(item)
     return (v, r["est"]) if v is not None else (None, False)
 
-def owner_ni(ctx, fy):
-    """사업연도 지배순이익(원) → (값, 근거) — 네이버 연결 연간 당기순이익(지배)(올해는 추정), 연결이 없으면 별도 당기순이익. 모르면 (None, "")"""
-    for basis, item in (("연결", "당기순이익(지배)"), ("별도", "당기순이익")):
-        v, est = nf(ctx, basis, "Y", fy, 4, item)
-        if v is not None:
-            return v * 1e8, f"{fy} {basis} {item} {'추정' if est else '실적'} {v:,.0f}억(네이버)"
-    return None, ""
+NI_ITEM = {"연결": "당기순이익(지배)", "별도": "당기순이익"}
+
+def net_income(ctx, fy, basis):
+    """사업연도 순이익(원, 연결은 지배) → (값, 근거, 실적·분기·추정) — 연간 실적 > 분기 합(실적이 하나라도 있으면: 실적 + 남은 분기 추정,
+    추정 없는 분기는 작년 같은 분기 실적 — 연간 추정보다 최근 실적을 담고, 지주사처럼 분기마다 이익이 다른 회사도 작년 모양을 따름) > 연간 추정. 모르면 (None, "", "")"""
+    item = NI_ITEM[basis]
+    v, est = nf(ctx, basis, "Y", fy, 4, item)
+    if v is not None and not est:
+        return v * 1e8, f"{fy} {basis} {item} 실적 {v:,.0f}억(네이버)", "실적"
+    qs = [nf(ctx, basis, "Q", fy, q, item) for q in (1, 2, 3, 4)]
+    if any(x is not None and not e for x, e in qs):
+        qs = [(x, "실적" if not e else "추정") if x is not None else (nf(ctx, basis, "Q", fy - 1, q, item)[0], "작년 같은 분기")
+              for q, (x, e) in zip((1, 2, 3, 4), qs)]
+        if all(x is not None for x, _ in qs):
+            by = {}
+            for x, how in qs:
+                by.setdefault(how, []).append(x)
+            return (sum(x for x, _ in qs) * 1e8, f"{fy} {basis} 분기 {item} " + " + ".join(f"{how} {len(xs)}개 {sum(xs):,.0f}억" for how, xs in by.items()) + "(네이버)",
+                    "분기")
+    if v is not None:
+        return v * 1e8, f"{fy} {basis} {item} 추정 {v:,.0f}억(네이버)", "추정"
+    return None, "", ""
+
+def owner_ni(ctx, fy, sh=0):
+    """사업연도 지배순이익(원) → (값, 근거) — 금액 재료가 쓰는 순이익은 이것 하나(EPS 는 이 값 ÷ 배당대상 주식 수).
+    연결 연간 실적 > 잠정 실적 발표 EPS × 주식 수 > 연결 분기 합·연간 추정(net_income) > 별도(연결이 없는 회사) > 네이버 컨센 EPS × 주식 수. 모르면 (None, "")"""
+    v, txt, how = net_income(ctx, fy, "연결")
+    if how == "실적":
+        return v, txt
+    a = cons_of(ctx, fy, "eps_act")
+    if a and sh:
+        return a["eps_act"] * sh, f"{iso(a['date'])} 실적 발표 EPS {a['eps_act']:,}원 × {sh / 1e8:,.2f}억주"
+    if v is not None:
+        return v, txt
+    v, txt, _ = net_income(ctx, fy, "별도")
+    if v is not None:
+        return v, txt
+    c = cons_of(ctx, fy, "eps")
+    return (c["eps"] * sh, f"{iso(c['date'])} 네이버 컨센 EPS {c['eps']:,}원 × {sh / 1e8:,.2f}억주") if c and sh else (None, "")
 
 def debt_ratio(ctx):
     """부채비율(부채 ÷ 자본) — 네이버 가장 최근 분기 실적, 연결 없으면 별도 → (비율, 근거), 모르면 (None, "")"""
@@ -407,19 +449,3 @@ def debt_ratio(ctx):
             k, r = got[-1]
             return r["v"]["부채비율"] / 100, f"{k.split('|')[2]} {basis} 부채비율 {r['v']['부채비율']:g}%(네이버)"
     return None, ""
-
-def eps_of(ctx, fy, sh):
-    """사업연도 EPS(원) → (값, 근거). 잠정 실적 뒤 실제(네이버 컨센 실적) > 그해 분기 지배순이익(실적 + 남은 분기 추정, 네이버) ÷ 배당대상주식수
-    > 네이버 연간 EPS(추정) > 네이버 연간 EPS 컨센. EPS 를 지배순이익 ÷ 배당 받는 주식 수로 계산 — 원천마다 EPS 주식 수 기준이 달라서"""
-    a = cons_of(ctx, fy, "eps_act")
-    if a:
-        return a["eps_act"], f"{iso(a['date'])} 네이버 실적 발표 EPS {a['eps_act']:,}원"
-    qs = [nf(ctx, "연결", "Q", fy, q, "당기순이익(지배)") for q in (1, 2, 3, 4)]
-    if sh and all(v is not None for v, _ in qs):
-        act, est = [v for v, e in qs if not e], [v for v, e in qs if e]
-        return (sum(act + est) * 1e8 / sh, f"{fy} 분기 지배순이익 실적 {len(act)}개 {sum(act):,.0f}억 + 추정 {len(est)}개 {sum(est):,.0f}억(네이버) ÷ {sh / 1e8:,.2f}억주")
-    v, est = nf(ctx, "연결", "Y", fy, 4, "EPS(원)")
-    if v is not None:
-        return v, f"{fy} 네이버 {'추정' if est else '실적'} EPS {v:,.0f}원"
-    c = cons_of(ctx, fy, "eps")
-    return (c["eps"], f"{iso(c['date'])} 네이버 컨센 EPS {c['eps']:,}원") if c else (0, "")

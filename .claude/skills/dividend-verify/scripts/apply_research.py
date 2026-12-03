@@ -5,12 +5,13 @@ rows 는 정책 장부에 by "리서치(하네스)" 줄로(근거는 note) — �
 
   PYTHONPATH=. PYTHONIOENCODING=utf-8 python .claude/skills/dividend-verify/scripts/apply_research.py
 """
-import datetime, glob, json
+import datetime, glob, json, os
 from core.paths import DIV_CHECKED_PATH, DIV_POLICY_PATH, load_json, save_json
 from derive.dividend.facts import POLICY_YEARS
 
 today = datetime.date.today().isoformat()
-items = [it for f in sorted(glob.glob("_workspace/05_research_*.json")) for it in json.load(open(f, encoding="utf-8"))["items"]]
+items = list({(it["code"], it["sig"]): it for f in sorted(glob.glob("_workspace/05_research_*.json"), key=os.path.getmtime)
+              for it in json.load(open(f, encoding="utf-8"))["items"]}.values())   # 같은 줄을 여러 번 리서치했으면 나중 리서치가 이김
 quote = {(x["code"], x["sig"]): x["quote"] for f in glob.glob("_workspace/05_queue_*.json") for x in json.load(open(f, encoding="utf-8"))["items"]}   # 원문 — 계산이 원문을 읽는 규칙(배당수입 연동 등)도 그대로 돌게
 checked, policy = load_json(DIV_CHECKED_PATH, {"decisions": []}), load_json(DIV_POLICY_PATH, {"rows": []})
 keys = {(it["code"], it["sig"]) for it in items}

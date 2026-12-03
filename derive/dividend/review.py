@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """배당 확인 목록 — 재료표에서 사람(과 하네스 판독자)이 봐야 할 예외 줄만, 돈 영향(지수배당포인트) 순으로 → data/out/div_queue.json
 
-올라오는 줄: 재료 상태가 없음·모름·의심 / 금액에 쓰인 회사 정책 줄이 아직 사람 확인 전(자동·판독자 다름) / 판독자가 빠졌다고 한 정책 줄.
+올라오는 줄: 재료 상태가 없음·모름·의심 / 금액에 쓰인 회사 정책 줄이 아직 사람 확인 전(자동·판독자 다름) / 판독자가 빠졌다고 한 정책 줄 /
+시장 대조에서 우리 값이 컨센과 크게 다른 회차(amount_check — 오독 의심).
 사람이 판정한 줄(div_checked.json 같은 열쇠)은 다시 안 올라온다 — 값·출처가 바뀌면 열쇠가 바뀌어 다시 올라온다.
 돈 영향 = 그 배당 건이 지수배당포인트 합계(그 지수·월물)에서 차지하는 %, 지수 중 가장 큰 값 — 지수마다 포인트 크기가 달라 비율로.
 금액에 안 쓰인 빈 재료는 영향 0(맨 아래). 같은 회사·재료·값은 한 줄(여러 공시·배당 건이면 sigs·rows 에 모음 — 판정은 sigs 전부에)
@@ -49,6 +50,8 @@ def build():
             if e["status"] in OPEN or (policy and used and e["check"] in ("자동", "판독자 다름")):
                 add(r, e["item"], e["value"] + (f" → 판독자: {e['fix_text']}" if "fix" in e else ""), e["status"], e["check"], e["src"], e["sig"], used,
                     {"label": "판독자 값으로", "verdict": "틀림", "row": e["fix"]} if "fix" in e else None)
+        if r.get("amount_check"):
+            add(r, "시장 대조", r["amount_check"], "의심", "자동", r.get("amount_basis", ""), f"대조|{r['quarter']}|{r['amount_check']}", True)
         for s in book["companies"].get(r["code"], {}).get("suggested", []):
             if int(r["quarter"][:4]) in range(s["value"]["fy"][0] or 0, (s["value"]["fy"][1] or 9999) + 1) and r["div_type"] == "결산배당":
                 v = s["value"]
