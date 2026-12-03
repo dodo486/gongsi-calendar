@@ -2,7 +2,7 @@
 
 ## 1. 구조 지도 먼저
 `docs/배당예측-워크플로우.md` 2부(구조·정책 줄·현금 몫·금액 단계)를 읽고, 코드에서 각 단계 함수를 찾아 표로 만든다:
-수집(ingest) → 사실(facts: slot_of·paid·annual_dps·final_of·last_annual·shares·cons_of·eps_of) →
+수집(ingest) → 사실(facts: slot_of·paid·annual_dps·final_of·last_annual·shares·cons_of·net_income·owner_ni) →
 재료(inputs: contexts·view·policy·cash_share·evidence·for_date·for_amount·samples) → 일정(predict.upcoming) →
 날짜(date.judge·predict) · 금액(amount: SIGNALS 신호 표 → this_round → 단위·바닥 → select, 회사 정책은 policy_levels(x, 해석)·stated, 해석 표 INTERPRET·범위 RANGE·단계 STEPS)
 → 붙이기(predict.one) → 장부(book, amount_logic 내보냄) → points·check·review·verify · 화면·엑셀(web/dividend/index.html).

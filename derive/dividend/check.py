@@ -13,11 +13,12 @@
 - 정책 줄: 값이 말이 되나(배당성향 1~100%, 주당 금액이 작년 연간의 POLICY_JUMP 배 이내, 사업연도 5년 안), 나중에 나온 실제 배당과 맞나(정확한 금액·최소치)
 - 거래소 배당락 안내와 장부 배당락일
 - 확인 목록(div_queue.json): 지수·월물마다 확인 안 된 재료가 걸린 포인트 비중(경고)
+- 층 경계: 배당 모듈은 아래 층만 import(LAYERS — 같은 층·위 층을 읽으면 오류)
 읽는 것은 배당 장부(div_book.json)·지수배당포인트·검증 결과·들여오기 점검·확인 목록뿐. 결과는 data/out/dividend_check.json — 오류가 있으면 monitor 가 알림.
 사용:
   python -m derive.dividend.check        # 오류 있으면 종료코드 1
 """
-import datetime, re, sys
+import ast, datetime, os, re, sys
 from core import store
 from core.paths import save_json, load_json, stamp, DIVIDEND_CHECK_PATH, DIV_BOOK_PATH, DIVPOINTS_PATH, DIV_VERIFY_PATH, DIV_QUEUE_PATH
 from core.krx_cal import t_minus, to_date
@@ -28,6 +29,7 @@ METHODS = {"고정", "유동", "유동 가능", "판별 불가", "확정 기준�
 JARGON = re.compile(r"\bA[12]\b|\bD1[34]\b|정관 [OX]\b|앵커")
 POLICY_JUMP = 5   # 정책 줄 주당 금액이 작년 연간의 이 배수 넘으면 단위·종류를 잘못 읽은 의심
 EXDIV_NEAR = 20   # 거래소 배당락 안내와 장부 회차를 짝지을 날 수
+LAYERS = {"facts": 0, "law": 0, "inputs": 1, "date": 2, "amount": 2, "predict": 3, "book": 4, "verify": 4, "review": 5, "points": 5, "check": 6}   # 사실 → 재료 → 날짜·금액(서로 모름) → 예측 → 장부·검증 → 읽기만
 CONS_GAP = 0.5   # 예상 금액이 컨센과 이만큼 넘게 다르면 경고 — 컨센은 과거 검증 전이라 순서엔 못 넣고 사람 눈으로
 MIN_HIT = {"판정 적중(고정/유동)": 93, "월물 적중": 93, "유동 기준일 ±7일 이내": 85}
 HD_SHOW = 5   # 고배당 대조에서 낱낱이 보여줄 수
@@ -65,6 +67,13 @@ def check():
     err = lambda where, msg: errors.append(f"{where}: {msg}")
     warn = lambda where, msg: warns.append(f"{where}: {msg}")
     today = datetime.date.today()
+    for name, layer in LAYERS.items():   # 층 경계 — 아래 층만 import
+        tree = ast.parse(open(os.path.join(os.path.dirname(__file__), f"{name}.py"), encoding="utf-8").read())
+        mods = {a.name if n.module == "derive.dividend" else n.module.rsplit(".", 1)[1]
+                for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or "").startswith("derive.dividend") for a in n.names}
+        for m in sorted(mods - {name}):
+            if LAYERS.get(m, layer) >= layer:
+                err("층 경계", f"{name}.py 가 같은 층·위 층 {m}.py 를 import")
 
     def dates(where, e):
         rec, ex, buy = to_date(e.get("record_date")), to_date(e.get("ex_date")), to_date(e.get("confirm_date"))
