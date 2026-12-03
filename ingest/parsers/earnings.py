@@ -1,9 +1,12 @@
 # -*- coding: utf-8 -*-
-"""잠정실적(공정공시) 원문 파서 — 당기 실적(억원)·증감률·투자판단 중요사항 (접속 없음)"""
+"""실적 공시 원문 파서 (접속 없음) — 잠정실적(공정공시)·매출액또는손익구조변경.
+facts = 실적 사실 [기준(연결·별도), 기간 시작, 기간 끝, 항목, 억원] — 두 공시가 같은 모양으로 냄"""
 import re
 from core.fmt import num
 
 _UNIT = {"백만원": 0.01, "억원": 1.0, "천원": 1e-5, "원": 1e-8}
+NI_ITEMS = {"지배기업 소유주지분 순이익": "지배순이익", "당기순이익": "순이익"}   # 실적 사실 항목 — 원문 이름 → 사실 이름
+PERIOD = r"\s*(\d{4}-\d{2}-\d{2})\s*~\s*(\d{4}-\d{2}-\d{2})"
 
 def parse_actual(t):
     """잠정실적(공정공시) 원문 → 당기 실적(억원) + QoQ/YoY 증감율 + 투자판단 중요사항
@@ -41,10 +44,26 @@ def parse_actual(t):
     fmt = lambda v: "-" if v is None else f"{v:,}"
     nm = re.search(r"투자판단과\s*관련한\s*중요사항\s*[-:.\s]*(.+)$", t)
     notes = (nm.group(1).strip()[:400] if nm else "")
+    basis = "연결" if re.search(r"연결\s*실적\s*내용", t) else "별도"
+    spans = {"당해실적": re.search("당기실적" + PERIOD, t), "누계실적": re.search("당기누계실적" + PERIOD, t)}
+    cells = {name: re.search(name + r"\s*당해실적\s+(\S+)(?:(?:\s+\S+){6}\s*누계실적\s+(\S+))?", t) for name in NI_ITEMS}
     out = {"label": label,
            "sales": fmt(rs["cur"] if rs else None),
            "op": fmt(ro["cur"] if ro else None),
            "np": fmt(rn["cur"] if rn else None),
            "growth": {"sales": rs, "op": ro, "np": rn},
-           "notes": notes}
+           "notes": notes,
+           "facts": [[basis, p[1], p[2], item, num(v) * mul] for name, item in NI_ITEMS.items() if (m := cells[name])
+                     for p, v in zip(spans.values(), m.groups()) if p and num(v) is not None]}
     return out
+
+def parse_pnl(t):
+    """매출액또는손익구조변경 원문 → 실적 사실(당해·직전 사업연도 순이익). 정정 공시는 뒤에 붙은 원 서식(마지막 '재무제표의 종류')을 읽음"""
+    t = t[t.rfind("재무제표의 종류"):]
+    basis = re.search(r"재무제표의 종류\s*(연결|별도)", t)
+    per = re.search(r"시작일\s*(\S+)\s+(\S+)\s*-?\s*종료일\s*(\S+)\s+(\S+)", t)
+    um = re.search(r"단위\s*:\s*(백만원|억원|천원|원)", t)
+    ni = re.search(r"당기순이익\s+(\S+)\s+(\S+)", t)
+    if not (basis and per and um and ni):
+        return {}
+    return {"facts": [[basis[1], per[1 + i], per[3 + i], NI_ITEMS["당기순이익"], num(ni[1 + i]) * _UNIT[um[1]]] for i in (0, 1) if num(ni[1 + i]) is not None]}

@@ -33,6 +33,7 @@ def spoil(ctx, cut):
     s["years"] = {fy: {k: x * BAD for k, x in d.items()} if later(quarter_end(fy, 4, ctx["acc"])) else d for fy, d in ctx["years"].items()}
     s["share_counts"] = {d: {**x, "n": x["n"] * BAD} if later(d) else x for d, x in ctx["share_counts"].items()}
     s["nfin"] = {k: {**r, "v": {i: x * BAD for i, x in r["v"].items() if isinstance(x, (int, float))}} if later(r["seen"]) else r for k, r in ctx["nfin"].items()}
+    s["results"] = [bad(x, ("v",)) if later(x["known"]) else x for x in ctx["results"]]
     s["cons"] = [bad(x, ("dps", "eps", "dps_act", "eps_act", "ni", "ni_act", "ni_own", "ni_own_act")) if later(x["date"]) else x for x in ctx["cons"]]
     s["policies"] = [bad(p, ("lo", "hi")) if all(later(d) for d, _ in p["said"]) else p for p in ctx["policies"]]
     s["rec_notices"] = ctx["rec_notices"] + [{"date": cut, "record": cut + datetime.timedelta(days=10), "div_type": ""}]

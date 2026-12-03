@@ -25,9 +25,9 @@ CALCS = [
     Calc("disclosures", frozenset({"dart_listing", "day"}), (), lambda: disclosures.main(90)),
     Calc("earnings", frozenset({"dart_listing", "kind_feed", "day"}), (), earnings.main),
     Calc("earn_sched", frozenset({"earn_notice", "ir", "day"}), (), earn_sched.main),
-    Calc("div_book", frozenset({*facts.DOC_KINDS, "agm_record", "charter_table", "acc_mt", "consensus", "kind_dividend", "naver_fin", "kind_treasury", "kind_highdiv", "rates", "mktcap", "div_human", "index_pdf", "earn_notice", "ir", "day"}),
+    Calc("div_book", frozenset({*facts.DOC_KINDS, *facts.RESULT_KINDS, "agm_record", "charter_table", "acc_mt", "consensus", "kind_dividend", "naver_fin", "kind_treasury", "kind_highdiv", "rates", "mktcap", "div_human", "index_pdf", "earn_notice", "ir", "day"}),
          ("expiries",), book.build),
-    Calc("div_verify", frozenset({"kind_dividend", "naver_fin", "kind_treasury", "day"}), ("div_book",), verify.verify),   # 성적 — 과거 재현 + 앞으로 채점(장부가 바뀔 때마다 예측 기록)
+    Calc("div_verify", frozenset({*facts.RESULT_KINDS, "kind_dividend", "naver_fin", "kind_treasury", "day"}), ("div_book",), verify.verify),   # 성적 — 과거 재현 + 앞으로 채점(장부가 바뀔 때마다 예측 기록)
     Calc("divpoints", frozenset({"index_pdf", "day"}), ("div_book",), points.refresh),
     Calc("div_queue", frozenset({"div_human"}), ("div_book", "divpoints"), review.build),   # 확인 목록 — 사람 판정(div_human)이 바뀌어도
     Calc("dividend_check", frozenset({"doc_coverage"}), ("div_book", "div_verify", "divpoints", "div_queue"), check.main),

@@ -95,6 +95,7 @@ def view(ctx, cut):
     v["treasury"] = [x for x in ctx["treasury"] if x["known"] < cut]
     v["buybacks"] = [x for x in ctx["buybacks"] if x["known"] < cut]
     v["nfin"] = {k: r for k, r in ctx["nfin"].items() if r["seen"] < cut}
+    v["results"] = [x for x in ctx["results"] if x["known"] < cut]
     v["cons"] = [x for x in ctx["cons"] if x["date"] < cut]
     v["earn"] = [e for e in ctx["earn"] if to_date(e["rcept_dt"]) < cut]
     v["statements"] = [p for p in ctx["statements"] if p["date"] < cut]

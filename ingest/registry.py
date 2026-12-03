@@ -4,7 +4,7 @@ import os, json
 from dataclasses import dataclass
 from typing import Callable, Optional
 from core import universe, store
-from ingest.parsers import dividend as dv, earn_sched as es, capital as cap, corporate as co, kind as kd
+from ingest.parsers import dividend as dv, earn_sched as es, earnings as er, capital as cap, corporate as co, kind as kd
 from ingest.feeds import acc_mt, naver_cons, kind_highdiv, kind_dividend, index_pdf, naver_fin, kind_treasury, rate, mktcap
 from ingest import coverage
 from ingest.parsers import policy_llm
@@ -49,6 +49,8 @@ DOCS = [
     Doc("return_plan", ("I",), 800, _own("수시공시의무관련사항"), dv.parse_return, 8),
     Doc("stock_div", ("I",), 800, _own("주식배당결정"), dv.parse_stock_div),
     Doc("exdiv", ("I",), 800, lambda c, r: _own("배당락", "권배락")(c), dv.parse_exdiv),
+    Doc("prelim", ("I",), 800, _own("영업(잠정)실적"), er.parse_actual),
+    Doc("pnl_change", ("I",), 800, _own("손익구조"), er.parse_pnl),
     Doc("earn_notice", ("I",), 45, _has("결산실적공시예고"), es.parse_sched),
     Doc("ir", ("I",), 14, _has("기업설명회"), es.parse_ir),
     Doc("cap_mixed", ("B",), 365, _has("유무상증자결정"), lambda t: cap.parse_cap(t, "유무상증자결정"), stocks=universe.watch),
