@@ -11,9 +11,9 @@ import datetime, statistics
 from core.paths import load_json, DIV_POLICY_PATH, DIV_CHECKED_PATH, DART_VIEW
 from core.krx_cal import to_date, iso, t_minus
 from core.expiries import expiry_of
-from derive.dividend import facts, law
+from derive.dividend import facts
 from derive.dividend.facts import (GROUP, SEASON_DAYS, TREASURY_FROM, share_factor, paid, annual_dps, final_of, last_annual, shares, cons_of, owner_ni, net_income,
-                                   debt_ratio, high_div, nf, quarter_end, said_bases, _base, policy_sig, fact_of, policy_text, spiked)
+                                   debt_ratio, nf, quarter_end, said_bases, _base, policy_sig, fact_of, policy_text, spiked)
 
 CASH_SHARE_YEARS = 3   # 총환원 중 현금배당 비율 = 최근 이만큼 사업연도 KIND 총배당금액 ÷ (총배당금액 + 자사주 취득 금액)
 FIXED_BAND = 1.01   # 고정 — 최근 3년 연간 DPS 변동이 이만큼 이내
@@ -24,7 +24,7 @@ OVERRIDE = {"올해 지배순이익": ("ni",), "작년 연간 DPS": ("prev_adj",
             "주식 수": ("shares",), "연간 컨센 DPS": ("cons_dps",), "현금 몫(총환원 중 배당)": ("share",)}   # 사람이 고칠 수 있는 재료 → 계산용 값 칸
 ITEM_OF = {"ni": "올해 지배순이익", "eps": "올해 지배순이익", "sep_eps": "올해 별도 순이익", "prev_adj": "작년 연간 DPS", "last_final": "작년 결산 몫",
            "paid": "올해 이미 정한 배당", "shares": "주식 수", "cons_dps": "연간 컨센 DPS", "cons_n": "컨센 기관 수", "share": "현금 몫(총환원 중 배당)",
-           "pays": "과거 배당성향(3년)", "high_div": "고배당기업", "debt": "부채비율", "spread": "스프레드 시세", "policy": "회사 정책"}   # 계산용 값 칸 → 재료표 줄(금액이 꺼낸 재료 = 이 금액에 쓰인 재료)
+           "pays": "과거 배당성향(3년)", "debt": "부채비율", "spread": "스프레드 시세", "policy": "회사 정책"}   # 계산용 값 칸 → 재료표 줄(금액이 꺼낸 재료 = 이 금액에 쓰인 재료)
 
 
 def contexts():
@@ -247,11 +247,9 @@ def for_year(ctx, fy, today):
             "sep": net_income(ctx, fy, "별도"), "debt": debt_ratio(ctx), "cons": cons, "cons_n": cons.get("기관수", 0),
             "cons_day": to_date(cons["기준일"]) if cons.get("기준일") else None, "cons_dps": c_dps,
             "cons_news": news if c_dps and news and news > c_dps["date"] else None, "cons_q": [x for x in ctx["cons"] if "quarter" in x],
-            "high_div": high_div(ctx, fy - 1),   # 작년 실적으로 고배당기업 — 올해 결산을 정할 때 유지하려는 회사
             "share": share, "share_txt": share_txt, "share_src": share_src,
             "last_final": final_of(ctx, fy - 1), "paid": p or 0, "paid_known": p is not None, "paid_txt": p_txt,
             "special_seen": any(r["special"] for r in ctx["rounds"]) or any(spiked(fin[:i], y) for i, y in enumerate(fin) if i),
-            "div_last": ctx["years"].get(fy - 1, {}).get("total"), "div_base": ctx["years"].get(law.BASE_YEAR, {}).get("total"),   # 이익배당금액 — KIND 총배당금액
             "evidence": evidence(ctx, fy), "asof": today}
 
 def for_amount(ctx, t, fy, rec, today, year):
@@ -259,7 +257,7 @@ def for_amount(ctx, t, fy, rec, today, year):
     순이익은 지배순이익(ni, facts.owner_ni) 하나 — EPS 는 ni ÷ 주식 수(사람이 고친 값 반영 뒤)"""
     sh, sh_txt = shares(ctx, rec)
     ni, ni_txt, ni_guess = owner_ni(ctx, fy, sh)
-    (sep, sep_txt, _, sep_guess), (debt, debt_txt), cons, pol, hd = year["sep"], year["debt"], year["cons"], year["pol"], year["high_div"]
+    (sep, sep_txt, _, sep_guess), (debt, debt_txt), cons, pol = year["sep"], year["debt"], year["cons"], year["pol"]
     ahead = [m for m in ctx["treasury"] if today < m["date"] <= rec]   # 예상 기준일까지 남은 자사주 신고 수량(기간 끝에 넣음)
     rounds = [{**r, "adj": share_factor(ctx["splits"], r["record"], rec)} for r in ctx["rounds"]]
     ex_of = lambda record: to_date(t_minus(iso(record), 1))
@@ -317,8 +315,6 @@ def for_amount(ctx, t, fy, rec, today, year):
             "결산 공시 회차·KIND 배당정보"),
         row("올해 이미 정한 배당", f"{v['paid']:,.0f}원" if known_p else "", "있음" if known_p else "모름", year["paid_txt"]),
         row("주식 수", f"{sh / 1e8:,.2f}억주" if sh else "", "있음" if sh else "없음", sh_txt),
-        row(f"고배당기업({fy - 1})", (f"해당 · 배당성향 {hd['payout']:g}% · 이익배당 증가 {hd['growth']:g}%" + (f" · 이익배당금액 {v['div_last'] / 1e8:,.0f}억" if v["div_last"] else ""))
-            if hd else "목록에 없음", "있음", f"KIND 고배당기업 현황 · {DART_VIEW}{hd['rcept_no']}" if hd else "KIND 고배당기업 현황"),
         row("부채비율", f"{debt:.0%}" if debt is not None else "", "있음" if debt is not None else "안 함" if eps > 0 else "모름", debt_txt),
         row("스프레드 시세", f"{spread['near'][2:]}-{spread['far'][2:]} {spread['how']} {spread['price']:,.0f}원 · 거래 {spread['volume']:,.0f}계약 · 기초자산 {spread['spot']:,.0f}원 · 금리 {spread['rate']:g}%"
             if spread else "", "있음" if spread else "없음", f"시세 허브 {spread['date']} {spread['at']} · 금리 고시 {spread['rate_day']}" if spread

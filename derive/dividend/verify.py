@@ -2,7 +2,7 @@
 """배당 검증 — 두 가지 성적. 과거 재현: 과거 회차마다 공시 직전 사실(view)로 같은 추정을 돌려 날짜·구분·금액(분기·중간) 적중률,
 금액은 장부와 같은 추정(predict.one)이 고른 값. 앞으로 채점: 결산 금액은 과거 컨센 이력이 없어 재현 대신 매일 장부의 예상 회차를
 store div_pred 에 쌓고(바뀐 날만), 실제 배당결정이 나온 회차마다 결정 직전 마지막 예상과 비교 — 우리 최종·컨센·신호마다 오차, 무리별 요약.
-store div_pred = {날짜: {"종목|배당종류|사업연도|분기": {per_share, pick, route, signals{신호: 원}, rules 범위가 기댄 해석 규칙, method 이력 방식, check 시장 대조에서 확인 목록에 올랐나, cons_n, high_div, policy}}}.
+store div_pred = {날짜: {"종목|배당종류|사업연도|분기": {per_share, pick, route, signals{신호: 원}, rules 범위가 기댄 해석 규칙, method 이력 방식, check 시장 대조에서 확인 목록에 올랐나, cons_n, policy}}}.
 store div_pred_inputs = {"종목|배당종류|사업연도|분기": {재료 이름: [[바뀐 날, [{value, status, check, src}]]]}} — 그 회차 금액 재료표, 재료마다 바뀐 날만(없어지면 빈 목록).
 재료가 틀렸는지(쓴 순이익·주식 수·정책 줄 vs 실제)는 이 기록으로만 채점 — 네이버 추정·컨센은 과거 이력을 다시 못 받음. 설계 정본 docs/배당예측-워크플로우.md §5
 
@@ -93,7 +93,6 @@ def forward():
             "per_share": int(r["per_share"]), "pick": r.get("amount_pick", ""), "route": r.get("amount_route", ""),
             "signals": {**{s["signal"]: s["value"] for s in r.get("amount_signals", [])}, **{f"범위 {k}": v for k, v in r.get("amount_range", {}).items()}},
             "rules": r.get("amount_rules", []), "method": r.get("amount_method", ""), "check": bool(r.get("amount_check")), "cons_n": int((inp.get("컨센 기관 수") or "0곳").rstrip("곳") or 0),
-            "high_div": any(k.startswith("고배당기업") and v.startswith("해당") for k, v in inp.items()),
             "policy": "회사 정책" in inp}
     if snap and (not log or log[max(log)] != snap):
         log[today] = snap
@@ -122,7 +121,7 @@ def forward():
              "컨센 있던 회차": len(both), "그 회차 우리": mid([x["err"] for x in both]), "그 회차 컨센": mid([x["cons_err"] for x in both]),
              "배당 종류별": by(lambda x: x["key"].split("|")[1]),
              "컨센 기관 수별": by(lambda x: "0곳" if not x["cons_n"] else "1~2곳" if x["cons_n"] < 3 else "3곳+"),
-             "고른 경로별": by(lambda x: x["route"].split(" —")[0]), "고배당기업": by(lambda x: x["high_div"]), "회사 정책": by(lambda x: x["policy"]),
+             "고른 경로별": by(lambda x: x["route"].split(" —")[0]), "회사 정책": by(lambda x: x["policy"]),
              "해석 규칙별": {rule: {v: hits([x["sig_err"][f"범위 {v}"] for x in rows if rule in x.get("rules", [])]) for v in RANGE}
                          for rule in sorted({r for x in rows for r in x.get("rules", [])})},
              "신호별": {s: hits([x["sig_err"][s] for x in rows if s in x["sig_err"]]) for s in sorted({s for x in rows for s in x["sig_err"]})}}, rows)

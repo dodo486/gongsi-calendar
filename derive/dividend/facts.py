@@ -387,11 +387,6 @@ def cons_of(ctx, fy, key):
     """사업연도 fy 의 최신 네이버 연간 컨센(key: dps·eps) — 네이버 연도 = 사업연도인 12월 결산만"""
     return next((x for x in reversed(ctx["cons"]) if x.get("fy") == str(fy) and x.get(key)), None) if int(ctx["acc"]) == 12 else None
 
-def high_div(ctx, fy):
-    """사업연도 fy 실적으로 고배당기업인가(그다음 해 받는 배당이 분리과세 대상) — 수집한 KIND 고배당기업 현황(회사 밸류업 공시 기준).
-    → {payout 회사가 밝힌 배당성향, growth 이익배당금 증가율, rcept_no} 또는 None(목록에 없음·아직 공시 전)"""
-    return ctx["high_div"].get(fy)
-
 def nf(ctx, basis, freq, fy, q, item):
     """네이버 기업분석 값 → (값, 추정인가), 없으면 (None, False). 기간 = 사업연도 fy 의 q 분기말 끝 달(연간 Y 는 q=4). 단위 그대로(금액 억원)"""
     r = ctx["nfin"].get(f"{basis}|{freq}|{quarter_end(fy, q, ctx['acc']).strftime('%Y/%m')}")
