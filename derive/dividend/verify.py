@@ -21,6 +21,7 @@ from derive.dividend.amount import RANGE
 LEAK_YEARS = 5   # 미래 오염 시험 — 최근 이만큼 해의 6월 초(분기·중간)·12월 초(결산)
 BAD = 1000
 BANDS = (5, 20)   # 금액 오차 적중 폭(%) — 앞 것은 '같음'으로 보는 폭(방향·치우침)
+SPREAD_Q, SPREAD_MIN = (10, 90), 20   # 금액 오차 폭 = 과거 재현 (실제 ÷ 예상 − 1)의 이 분위 — 고른 신호별(회차가 이만큼 이상일 때만, 아니면 배당 종류 전체). 장부가 읽음
 
 def spoil(ctx, cut):
     """cut 날부터 일어난 일(사건 날짜 기준)을 전부 엉터리로 — 예측이 하나라도 바뀌면 미래가 섞인 것"""
@@ -177,11 +178,13 @@ def replay(ctxs):
     return rows
 
 def amounts(rows):
-    """과거 재현 금액 — 배당 종류마다 사업연도별·고른 신호별"""
+    """과거 재현 금액 — 배당 종류마다 사업연도별·고른 신호별 적중, 오차 폭(SPREAD_Q 분위 — 장부의 예상 오차 범위)"""
     got = [x for x in rows if x.get("pred_dps") and x.get("actual_dps")]
-    by = lambda t, key: {k: amount_hits([x for x in got if x["type"] == t and x[key] == k])
-                         for k in sorted({x[key] for x in got if x["type"] == t})}
-    return {t: {"사업연도별": by(t, "fy"), "고른 신호별": by(t, "pick")} for t in TYPE_QUARTERS}
+    of = lambda t, key: {k: [x for x in got if x["type"] == t and x[key] == k] for k in sorted({x[key] for x in got if x["type"] == t})}
+    spread = lambda xs: {**dict(zip(("lo", "hi"), (statistics.quantiles([x["actual_dps"] / x["pred_dps"] - 1 for x in xs], n=100)[q - 1] for q in SPREAD_Q))), "n": len(xs), "q": SPREAD_Q}
+    return {t: {"사업연도별": {k: amount_hits(xs) for k, xs in of(t, "fy").items()}, "고른 신호별": {k: amount_hits(xs) for k, xs in of(t, "pick").items()},
+                "오차 폭": {k: spread(xs) for k, xs in {"전체": [x for x in got if x["type"] == t], **of(t, "pick")}.items() if len(xs) >= SPREAD_MIN}}
+            for t in TYPE_QUARTERS}
 
 def verify():
     today = datetime.date.today()

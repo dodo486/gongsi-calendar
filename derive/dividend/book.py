@@ -9,7 +9,7 @@
 """
 import datetime
 from core import store
-from core.paths import save_json, load_json, stamp, DIV_BOOK_PATH, DIV_SOURCES_PATH, EXPIRIES_PATH, DART_VIEW
+from core.paths import save_json, load_json, stamp, DIV_BOOK_PATH, DIV_SOURCES_PATH, DIV_VERIFY_PATH, EXPIRIES_PATH, DART_VIEW
 from core.krx_cal import iso, ymd, days_ago, t_minus
 from derive.dividend.facts import quarter_owner, pattern, cons_of, policy_text
 from derive.dividend.inputs import contexts, view, for_date
@@ -136,7 +136,13 @@ def build():
                          "basis_text": f"예상 기준일 {_md(p['record_date'])} — {p['reason']} / {p['why']} / 날짜 근거: {p['anchor']}"})
 
     cap = store.load("mktcap").get("cap", {})   # 시가총액(원) — ingest/feeds/mktcap
+    spreads = {t: a.get("오차 폭", {}) for t, a in load_json(DIV_VERIFY_PATH, {}).get("summary", {}).get("금액(공시 직전)", {}).items()}   # 직전 검증의 과거 재현 오차 폭
     for r in rows:
+        s = spreads.get(r.get("div_type"), {})
+        if r.get("amount_src") == "예상" and (g := s.get(r.get("amount_pick")) or s.get("전체")):
+            v = int(r["per_share"])
+            r["amount_spread"] = {"lo": round(v * (1 + g["lo"])), "hi": round(v * (1 + g["hi"])), "n": g["n"], "q": g["q"],
+                                  "of": NAMES[r["amount_pick"]] if r.get("amount_pick") in s else f"{r['div_type']} 전체"}
         t, g = r.get("div_type", ""), GRADES[r["grade"]]
         r["id"] = f"{r['code']}|{t}|{r['record_date']}"
         r["mktcap"] = round(cap[r["code"]] / 1e8) if r["code"] in cap else None   # 억원
@@ -165,6 +171,9 @@ def build():
                    lambda r: "~".join(f"{g[k]:,}" for k in ends) if (g := r.get("amount_range")) and any(g[k] != g[VIEWS[0]] for k in ends) else per(r),
                    lambda r: "\n\n".join(x for x in (r.get("amount_basis"), *(f"{k} {r['amount_range'][k]:,}원 — {w}" for k, w in r.get("amount_range_why", {}).items() if w),
                                                      r.get("amount_special"), r.get("amount_surprise")) if x)),
+                  ("예상 오차 범위(원)", "금액", "예상 금액에 과거 재현 오차 폭(같은 근거로 고른 과거 회차의 실제 ÷ 예상 분위)을 씌운 범위 — 메모에 몇 회차의 몇 % 분위인지", None, 16,
+                   lambda r: f"{g['lo']:,}~{g['hi']:,}" if (g := r.get("amount_spread")) else "",
+                   lambda r: f"과거 재현 {g['of']} {g['n']}회차의 실제 ÷ 예상 {g['q'][0]}~{g['q'][1]}% 분위 — 과거 {g['q'][1] - g['q'][0]}%가 이 폭 안" if (g := r.get("amount_spread")) else ""),
                   ("금액 구분", "금액", "배당 범위를 가져온 신호 칸(노란 칸) — 색은 그 값을 낸 쪽의 확실도(설명 탭 금액 구분 표). 메모에 그 확실도 뜻", "amount", 20,
                    lambda r: f"[{r.get('amount_sure') or AMOUNT_GRADES[r['amount_grade']]['tag']}] {NAMES[r['amount_pick']] if r.get('amount_pick') else r['amount_grade']}" if r.get("amount_grade") in AMOUNT_GRADES else "",
                    lambda r: "\n".join([AMOUNT_GRADES.get(r.get("amount_grade"), {}).get("desc", "")] + (["■ 기댄 예상"] + r["amount_lean"] if r.get("amount_lean") else [])))] \
