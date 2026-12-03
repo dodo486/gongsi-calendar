@@ -13,18 +13,7 @@ from derive.dividend.facts import spiked, SPECIAL_MULT, GROUP, NET_BASES, policy
 CONS_MIN, CONS_DAYS = 3, 90   # 컨센을 믿는 기관 수·기준일 신선도
 DOUBT = 0.3   # 시장 대조 — 컨센을 쓴 회차에서 우리 값이 컨센과 이만큼 넘게 다르면 확인 목록(오독 의심)
 KEEP_PREV = 1.01   # 최소 요건 값이 직전 같은 회차 금액보다 이만큼 이내로만 크면 직전 금액(주식 수가 조금 줄어 1원 넘친 경우)
-FIXED_BAND = 1.01   # 고정 — 최근 3년 연간 DPS 변동이 이만큼 이내
-LINK_UP, LINK_TIMES, LINK_SHARE = 1.1, 2, 0.6   # 이익 연동 — 이익이 10% 넘게 는 해가 2번 이상이고 그중 60% 이상 해에 DPS 를 올림
 LINK_PASS, LINK_CAP = 0.5, 0.5   # 이익 연동 배율 — 올해 이익 증가율의 절반(증가율 50%에서 자름), 이익이 줄면 그대로
-STEP_TIMES = 2   # 누진 — 최근 4년 안 깎고 이만큼 이상 올림
-METHODS = {   # 이력 방식 — 연간 DPS(KIND)·지배순이익 이력으로 정함. 2014~2020 으로 정하고 2021~2025 로 시험(_workspace/06_method/A_results.md, 기준선 = 작년 그대로)
-    "불규칙": "최근 4년 안에 무배당 해가 있음 — 직전 반복",
-    "고정": "최근 3년 연간 DPS 변동 1% 이하 — 직전 반복(시험 오차 중앙 0%)",
-    "이익 연동": "이익이 10% 넘게 는 해가 2번 이상이고 그중 60% 이상 해에 배당을 올림 — 직전 × (1 + 올해 이익 증가율 ÷ 2, 증가율 50%에서 자름), 이익이 줄면 직전"
-              "(시험 오차 중앙 11.1% · 기준선 16.7%)",
-    "누진": "최근 4년 안 깎고 2번 이상 올림 — 직전 × (1 + 최근 3년 증가율 가운데 ÷ 2)(시험 7.9% · 기준선 12.5%)",
-    "유지": "위에 안 맞음 — 직전 반복",
-}
 INTERPRET = {   # 해석이 둘인 규칙 — 데이터로 아직 못 정한 가정 하나씩. 기본 = 장부 금액, 공격 = 범위 끝. 앞으로 채점(verify)이 규칙별로 어느 쪽이 맞았나 셈. 장부·엑셀은 desc 를 읽음
     "현금 몫": {"기본": False, "공격": True, "desc": "총환원 금액 공시가 현금 비율을 안 밝히면 — 기본: 과거 비율 · 공격: 전부 현금"},
     "배당수입 시점": {"기본": False, "공격": True, "desc": "자회사 배당수입 연동 총환원 — 기본: 올해 들어온 몫만 · 공격: 전부 이번에"},
@@ -61,7 +50,7 @@ def split_txt(adj):
     return f" · 그 뒤 {'분할' if adj > 1 else '병합'} 1주→{adj:g}주 보정" if adj != 1 else ""
 
 def history(x):
-    """회사 배당 이력 — 직전 같은 배당 반복에 이력 방식(METHODS)의 올해 배율을 곱함(결산만). 결산은 작년 결산(올해 분기·중간을 시작했거나
+    """회사 배당 이력 — 직전 같은 배당 반복에 이력 방식(재료 habit, inputs.METHODS)의 올해 배율을 곱함(결산만). 결산은 작년 결산(올해 분기·중간을 시작했거나
     작년 결산 몫을 모르면 작년 연간), 분기·중간은 직전 같은 종류 정규 회차. 분할·병합은 예상 기준일 주식 기준.
     2배 넘게 뛴 회차도 건너뛰지 않음 — 6년 이력에서 그런 해 40번 중 26번은 다음 해도 유지(실제 인상), 뛴 금액 반복이 오차 37% vs 63%.
     작년 결산 몫을 모를 때 작년 연간 반복(재개·첫 회차 오차 중앙 31.7→28.5%, 추정 연구 실험 1-g)"""
@@ -79,22 +68,12 @@ def history(x):
                                     "basis": f"작년({fy - 1}) 결산 {x['last_final']:,}원 반복" + split_txt(x["last_adj"])}
     if not base:
         return base
-    h, ni = x["dps_hist"], x["ni_by"]   # {사업연도: 연간 DPS(분할 보정)}, {사업연도: 지배순이익}
-    last3 = [h.get(y, 0) for y in range(fy - 3, fy)]
-    up = [y for y in range(fy - 5, fy) if (ni.get(y) or 0) > 0 and (ni.get(y - 1) or 0) > 0 and ni[y] > LINK_UP * ni[y - 1]]
-    if not all(h.get(y) for y in range(fy - 4, fy)):
-        method, k, why = "불규칙", 1, ""
-    elif max(last3) <= min(last3) * FIXED_BAND:
-        method, k, why = "고정", 1, ""
-    elif len(up) >= LINK_TIMES and sum(h.get(y, 0) > h.get(y - 1, 0) for y in up) >= LINK_SHARE * len(up):
-        g = ni[fy] / ni[fy - 1] - 1 if (ni.get(fy) or 0) > 0 and (ni.get(fy - 1) or 0) > 0 else 0
-        method, k = "이익 연동", 1 + LINK_PASS * min(max(g, 0), LINK_CAP)
-        why = f"올해 지배순이익 {g:+.0%}(작년 {ni[fy - 1] / 1e8:,.0f}억 → {ni[fy] / 1e8:,.0f}억)" if g else "올해 이익이 안 늘어"
-    elif all(b >= a for a, b in zip([h[fy - 4]] + last3, last3)) and sum(b > a for a, b in zip([h[fy - 4]] + last3, last3)) >= STEP_TIMES:
-        k = 1 + statistics.median(b / a - 1 for a, b in zip([h[fy - 4]] + last3, last3)) / 2
-        method, why = "누진", f"최근 3년 연간 {' → '.join(f'{v:,.0f}' for v in [h[fy - 4]] + last3)}원"
-    else:
-        method, k, why = "유지", 1, ""
+    method, k, why = x["habit"]["method"], x["habit"].get("k", 1), x["habit"].get("why", "")
+    if method == "이익 연동":
+        prev = x["ni_by"].get(fy - 1) or 0
+        g = x["ni"] / prev - 1 if (x["ni"] or 0) > 0 and prev > 0 else 0
+        k = 1 + LINK_PASS * min(max(g, 0), LINK_CAP)
+        why = f"올해 지배순이익 {g:+.0%}(작년 {prev / 1e8:,.0f}억 → {x['ni'] / 1e8:,.0f}억)" if g else "올해 이익이 안 늘어"
     return {**base, "value": base["value"] * k, "method": method, "last": round(this_round(x, base)),   # last = 직전 금액(이번 회차) — 판단부가 단위를 맞출 때
             "basis": f"[{method}] " + base["basis"] + (f" × {k:.2f}배({why})" if k != 1 else f" ({why})" if why else "")}
 
@@ -278,10 +257,10 @@ BOUNDS = [(high_div_need, ("결산배당",)), (round_floor, ("결산배당",))] 
 def company(x, ops):
     """회사 정책 줄 의견 → 회사 정책 금액 하나 {value, per, tier, floor, basis, explain, aggr?}. tier 회사정함·회사범위 = 회사가 밝힌 금액(우리 값이 됨),
     정책계산 = 비율·총환원·고배당 요건으로 계산한 연간 금액 — 2025 결산에서 실제가 이 값 아래였던 회사는 38곳 중 2곳뿐이라 우리 값의 바닥으로 씀.
-    회사가 정한 금액 > 현금 총액 범위(그 안에서 정책 계산·컨센 중 큰 값, 올해 이미 정한 배당 아래로 안 감, 벗어나면 경계) > 정책 계산 중 큰 값 —
+    회사가 정한 금액 > 현금 총액 범위(그 안에서 정책 계산 중 큰 값, 올해 이미 정한 배당 아래로 안 감, 벗어나면 경계 — 컨센은 판단부 estimate 가 봄, hi 상한) > 정책 계산 중 큰 값 —
     고배당 요건도 정책 계산 하나로 겨룸. 해석마다 골라 기본보다 큰 공격 값(aggr)과 기댄 해석 규칙을 범위로 — 기본 해석으로는 금액이 없고 공격 해석에만 있으면 value None.
     explain = 엑셀 메모 재료 {used 쓴 정책 줄, steps 기본 계산, aggr_steps 공격 계산, skipped [(정책 줄, 안 쓴 이유, 리서치로 풀 수 있나)]}"""
-    lvs, hd, cons, prev = ops.get("stated"), ops.get("high_div_need"), ops.get("consensus_left"), x["prev_adj"]
+    lvs, hd, prev = ops.get("stated"), ops.get("high_div_need"), x["prev_adj"]
     if not lvs and not hd:
         return None
     lvs = lvs or {view: [] for view in VIEWS}
@@ -308,11 +287,9 @@ def company(x, ops):
                               "steps": hd["steps"] + ([f"작년 연간 {prev:,.0f}원의 {cut['기본']}배를 넘게 써야 함 — 기본 해석은 고배당을 포기한다고 봄"] if over else [])})
         if rng:
             lo, hi = rng["value"]
-            want = max(cands + ([{"value": cons["value"], "why": "컨센", "floor": False, "rules": [], "pol": None,
-                                  "uses": ["연간 컨센 DPS"], "steps": [f"정책만으로는 금액이 안 정해짐 → 컨센 연간 {cons['value']:,.0f}원을 봄"]}] if cons else []),
-                       key=lambda r: r["value"], default={"value": lo, "why": "", "floor": True, "rules": [], "pol": None, "steps": []})
+            want = max(cands, key=lambda r: r["value"], default={"value": lo, "why": "", "floor": True, "rules": [], "pol": None, "steps": []})
             v = min(max(want["value"], lo, x["paid"]), hi)
-            return {"value": v, "floor": want["floor"] or v > want["value"], "rules": rng["rules"] + want["rules"], "used": [rng["pol"], want["pol"]],
+            return {"value": v, "hi": hi, "want": want["value"], "rng_rules": rng["rules"], "floor": want["floor"] or v > want["value"], "rules": rng["rules"] + want["rules"], "used": [rng["pol"], want["pol"]],
                     "why": rng["why"] + (f" (범위 안 {want['why']} {want['value']:,.0f}원)" if want["why"] and want["value"] > lo else ""),
                     "uses": rng["uses"] + want.get("uses", []),
                     "steps": rng["steps"] + want["steps"] + [f"{want['value']:,.0f}원이 범위 하한보다 낮아 하한 연간 {v:,.0f}원 사용" if v > want["value"]
@@ -325,7 +302,8 @@ def company(x, ops):
     if not bold:
         return {"value": None, "per": "연간", "explain": {"used": [], "uses": [], "steps": [], "skipped": rest(set())}} if rest(set()) else None
     ranged = not base or bold["value"] > base["value"]
-    aggr = {"aggr": bold["value"], "aggr_why": bold["why"], "rules": bold["rules"]} if ranged else {}
+    aggr = {"aggr": bold["value"], "aggr_hi": bold.get("hi"), "aggr_want": bold.get("want"), "aggr_rng_rules": bold.get("rng_rules"),
+            "aggr_why": bold["why"], "rules": bold["rules"]} if ranged else {}
     used = [p for p in dict.fromkeys(id(p) for c in (base, bold if ranged else None) if c for p in c["used"] if p)]
     pols = {id(p): p for c in (base, bold) if c for p in c["used"] if p}
     explain = {"used": [pols[i] for i in used], "steps": base["steps"] if base else ["기본 해석으로는 금액을 못 냄"],
@@ -334,8 +312,8 @@ def company(x, ops):
     tier = "회사범위" if any(r["role"] == "range" for r in lvs["기본"]) else "정책계산"
     if not base:
         return {"value": None, "per": "연간", "tier": tier, "floor": bold["floor"], "explain": explain, **aggr}
-    return {"value": base["value"], "per": "연간", "tier": tier, "floor": base["floor"],
-            "basis": f"{base['why']} → 연간 {base['value']:,.0f}원", "explain": explain, **aggr}
+    return {"value": base["value"], "hi": base.get("hi"), "want": base.get("want"), "per": "연간", "tier": tier, "floor": base["floor"],
+            "why": base["why"], "basis": f"{base['why']} → 연간 {base['value']:,.0f}원", "explain": explain, **aggr}
 
 NAMES = {"history": "이력", "consensus_left": "컨센", "payout_eps": "성향×이익", "stated": "회사 정책", "spread": "SP 내재배당"}
 
@@ -357,7 +335,7 @@ def estimate(x):
         if "ni" in c:
             est[c["quarter"]] = c["ni"]
     beat = [(q, act[q], est[q]) for q in sorted(act) if est.get(q)]
-    surprise = (f"실적 서프라이즈 가능성 — 직전 2개 분기 순이익이 컨센 상회 ("
+    surprise = ("실적 서프라이즈 가능성 — 직전 2개 분기 순이익이 컨센 상회 ("
                 + ", ".join(f"{q[:4]}.{q[4:]} {a:,}억 vs 컨센 {e:,}억" for q, a, e in beat[-2:]) + ")"
                 if len(beat) >= 2 and all(a > e for _, a, e in beat[-2:]) else "")
     hist = [v for f in range(fy - 5, fy) if (v := x["ni_by"].get(f)) and v > 0]
@@ -365,7 +343,14 @@ def estimate(x):
                if final and x["special_seen"] and x["ni"] is not None and spiked(hist, x["ni"]) else "")
     ops = {s.__name__: s(x) for s, types in SIGNALS + BOUNDS if t in types}   # 신호마다 의견 — 서로 모름
     got = {s.__name__: ops[s.__name__] for s, types in SIGNALS if t in types}
-    got["stated"] = company(x, ops) if "stated" in got else None
+    got["stated"] = st = company(x, ops) if "stated" in got else None
+    c = got.get("consensus_left")
+    for key, hi, want in (("value", "hi", "want"), ("aggr", "aggr_hi", "aggr_want")):   # 회사가 밝힌 현금 총액 범위 안에서는 컨센이 정책 계산보다 크면 컨센(범위를 넘으면 상한)
+        if st and c and st.get(hi) is not None and st.get(want) is not None and c["value"] > st[want]:
+            old, st[key] = st[key], min(max(st[key], c["value"]), st[hi])
+            st["explain"]["steps" if key == "value" else "aggr_steps"] += [f"범위 안에서 컨센 연간 {c['value']:,}원이 더 큼 → 연간 {st[key]:,.0f}원"] if st[key] > old else []
+            st.update(({"floor": st[key] > c["value"]} | ({"basis": f"{st['why']} (범위 안 컨센 {c['value']:,}원) → 연간 {st[key]:,.0f}원"} if st[key] > old else {}))
+                      if key == "value" else {"rules": st["aggr_rng_rules"]})
     raws = {k: round(this_round(x, c)) for k, c in got.items() if c and c["value"] is not None}   # 신호가 낸 이번 회차 값 그대로
     rl = max(got["history"]["last"], 0) if got.get("history") else 0
     last = rl or x["last_dps"]
@@ -374,21 +359,13 @@ def estimate(x):
     h = max(raws.get("history", 0), 0)
     fit = lambda v, floor: (rl if rl and rl < v <= rl * KEEP_PREV else up(v)) if floor else next((round(v / u) * u for u in (unit, 500, 100, 50, 10, 5, 1) if u <= unit and round(v / u)), 0)   # 단위보다 작으면 더 작은 단위로
     low, low_why = max([(0, "")] + (ops.get("round_floor") or []))
-    st = got.get("stated")
     told = bool(st) and st.get("value") is not None and st.get("tier") in ("회사정함", "회사범위")   # 회사가 금액을 밝힘
     pol = fit(raws["stated"], st["floor"]) if st and "stated" in raws and raws["stated"] > 0 else 0
     hist_v = fit(h, False) if h else 0
-    c = got.get("consensus_left")
     cv = max(fit(raws["consensus_left"], False), 0) if c else 0
-
-    def ours(policy):
-        """우리 값 (금액, 고른 신호, 이유) — 회사가 밝힌 금액, 아니면 이력 값과 바닥 중 큰 값, 둘 다 없으면 (믿기 어려운) 컨센"""
-        if told and policy:
-            return policy, "stated", ""
-        v, k = max((hist_v, "history"), (policy, "stated"), key=lambda p: p[0])
-        v, k = (v, k) if v else (cv, "consensus_left")
-        return (low, k, " → " + low_why) if 0 < v < low or (not v and low) else (v, k, "")
-    mine, mine_pick, mine_note = ours(pol)
+    mine, mine_pick = (pol, "stated") if told and pol else max((hist_v, "history"), (pol, "stated"), key=lambda p: p[0])   # 우리 값 — 회사가 밝힌 금액, 아니면 이력·바닥 중 큰 값
+    mine, mine_pick = (mine, mine_pick) if mine or told and pol else (cv, "consensus_left")   # 둘 다 없으면 (믿기 어려운) 컨센
+    mine, mine_note = (low, " → " + low_why) if not (told and pol) and (0 < mine < low or not mine and low) else (mine, "")
     stale = c and (not c["day"] or (x["asof"] - c["day"]).days > CONS_DAYS)
     distrust = next((why for bad, why in ((not final, "컨센 경로는 결산만"), (c and c["n"] < CONS_MIN, f"컨센 기관 {c and c['n']}곳"), (stale, "컨센 기준일 오래됨")) if bad), "") if c else "컨센 없음"
     market = not told and c and cv > 0 and not distrust and not c["news"]

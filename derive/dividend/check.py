@@ -20,7 +20,7 @@
 import datetime, re, sys
 from core import store
 from core.paths import save_json, load_json, stamp, DIVIDEND_CHECK_PATH, DIV_BOOK_PATH, DIVPOINTS_PATH, DIV_VERIFY_PATH, DIV_QUEUE_PATH
-from core.krx_cal import t_minus, to_date, iso
+from core.krx_cal import t_minus, to_date
 from derive.dividend import facts
 from derive.dividend.facts import quarter_end, SEASON_DAYS
 

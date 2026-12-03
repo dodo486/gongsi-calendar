@@ -13,13 +13,13 @@ def learn(ctxs, cut):
     s = inputs.samples([inputs.view(c, cut) for c in ctxs])
     return {"date": date.learn(s)}
 
-def one(ctx, t, fy, q, today, med):
-    """한 회차 → (날짜 예측 + 금액 + 두 재료표, None) 또는 미실시면 (None, 사유). 금액 재료의 주식 수·분할 보정은 예상 기준일 기준"""
+def one(ctx, t, fy, q, today, med, year):
+    """한 회차 → (날짜 예측 + 금액 + 두 재료표, None) 또는 미실시면 (None, 사유). 금액 재료 = 사업연도 재료(year = inputs.for_year) + 회차 재료(주식 수·분할 보정은 예상 기준일 기준)"""
     d = inputs.for_date(ctx, t, fy, q)
     p, miss = date.predict(d["v"], today, med["date"])
     if miss:
         return None, miss
-    a = inputs.for_amount(ctx, t, fy, to_date(p["record_date"]), today)
+    a = inputs.for_amount(ctx, t, fy, to_date(p["record_date"]), today, year)
     return {**p, "date_inputs": d["table"], **amount.estimate(a["v"]), "amount_inputs": a["table"]}, None
 
 def upcoming(ctx, today, med):
@@ -27,14 +27,14 @@ def upcoming(ctx, today, med):
     결산기말·근거 날짜가 지났는데 공시가 없으면 미실시(missed)"""
     by_type, owner = quarter_owner(ctx["rounds"])
     observed = {(r["type"], r["fy"], r["q"]) for r in ctx["rounds"]}
-    out, missed = [], []
+    out, missed, years = [], [], {}   # years = 사업연도 금액 재료, 종목·사업연도마다 한 번
     for q, t in {**owner, 4: owner.get(4, "결산배당")}.items():
         last_qe = max((r["qe"] for r in by_type.get(t, [])), default=datetime.date.min)
         for fy in (today.year - 1, today.year, today.year + 1):
             qe = quarter_end(fy, q, ctx["acc"])
             if qe <= last_qe or (t, fy, q) in observed or (t not in by_type and not inputs.evidence(ctx, fy)):
                 continue
-            p, miss = one(ctx, t, fy, q, today, med)
+            p, miss = one(ctx, t, fy, q, today, med, years.get(fy) or years.setdefault(fy, inputs.for_year(ctx, fy, today)))
             if miss:
                 missed.append(miss)
             elif today < to_date(p["record_date"]) <= today + datetime.timedelta(days=HORIZON_DAYS):

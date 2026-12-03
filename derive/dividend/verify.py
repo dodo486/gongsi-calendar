@@ -13,7 +13,7 @@ from core import store
 from core.paths import save_json, load_json, stamp, DIV_VERIFY_PATH, DIV_BOOK_PATH, EXPIRIES_PATH
 from core.krx_cal import t_minus, to_date, iso
 from derive.dividend.facts import quarter_end, GROUP
-from derive.dividend.inputs import contexts, view
+from derive.dividend.inputs import contexts, view, for_year
 from derive.dividend import predict
 from derive.dividend.date import GRADES
 from derive.dividend.amount import RANGE
@@ -143,7 +143,7 @@ def verify():
                 continue
             cut = min([r["decided"]] + [n["date"] for n in c["rec_notices"] if n["record"] == r["record"]])
             v = view(c, cut)
-            p, miss = predict.one(v, r["type"], r["fy"], r["q"], cut, med(cut.replace(day=1)))
+            p, miss = predict.one(v, r["type"], r["fy"], r["q"], cut, med(cut.replace(day=1)), for_year(v, r["fy"], cut))
             base = {"code": c["code"], "name": c["name"], "type": r["type"], "quarter": f"{r['fy']} Q{r['q']}",
                     "actual_record": iso(r["record"]), "actual_fixed": r["fixed"]}
             if p is None:
