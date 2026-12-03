@@ -243,8 +243,8 @@ def high_div_need(x):
     if not need:
         return None
     return {"value": need / sh, "uses": ["주식 수", "작년 연간 DPS", "올해 지배순이익", "부채비율", "고배당기업"],
-            "why": f"고배당기업 유지 — 올해 이익배당금액 법 최소 {need / 1e8:,.0f}억(작년 {x['div_last'] / 1e8:,.0f}억 · {law.BASE_YEAR}년분 {x['div_base'] / 1e8:,.0f}억 이상, 순이익 40% 또는 25% + 10% 증가) ÷ {sh / 1e8:,.2f}억주",
-            "steps": [f"고배당기업 요건: 올해 이익배당 {won(need)} 이상 (작년 {won(x['div_last'])} · {law.BASE_YEAR}년분 {won(x['div_base'])} 기준, 순이익 40% 또는 25% + 10% 증가)",
+            "why": f"고배당기업 유지 — 올해 이익배당금액 법 최소 {need / 1e8:,.0f}억(작년 {x['div_last'] / 1e8:,.0f}억 · 2024년 지급분 ≈ {law.BASE_YEAR}년분 {x['div_base'] / 1e8:,.0f}억 이상, 순이익 40% 또는 25% + 10% 증가) ÷ {sh / 1e8:,.2f}억주",
+            "steps": [f"고배당기업 요건: 올해 이익배당 {won(need)} 이상 (작년 {won(x['div_last'])} · 2024년 지급분 ≈ {law.BASE_YEAR}년분 {won(x['div_base'])} 기준, 순이익 40% 또는 25% + 10% 증가)",
                       f"{won(need)} ÷ 주식 수 {sh / 1e8:,.2f}억주 = 연간 {need / sh:,.0f}원"]}
 
 def round_floor(x):
