@@ -18,14 +18,14 @@ from ingest.sources.net import TLS_MODE
 from ingest import run as ingest
 from derive import run as derive
 from derive import earnings
-from derive import closearb, industry
+from derive import closearb, industry, indexbasis
 from ingest.feeds import spread
 from core import market as md_feed
 from core import ops, universe
 from core.krx_cal import iso, ymd, days_ago
 from core.fmt import signed_pct
 
-FEATURES = (closearb, industry, spread)   # 기능 — 저마다 start() 로 시세 구독·자기 주기 일을 챙긴다. 화면은 web/tabs/<기능>.js (spread 는 기록만)
+FEATURES = (closearb, industry, indexbasis, spread)   # 기능 — 저마다 start() 로 시세 구독·자기 주기 일을 챙긴다. 화면은 web/tabs/<기능>.js (spread 는 기록만, indexbasis 는 배당 페이지)
 POLL_SECONDS = 20          # 공시/실적 폴링 주기 (DART·네이버는 무거워 20초)
 LIMITS_POLL_SECONDS = 5    # 상하한가는 별도 스레드로 빠르게 — collect 0.1초라 장중 실시간(5초) 갱신
 SELF_HEAL_SECONDS = 600    # 배당·증자·실적 전체 재계산 주기 — 받기 실패로 빠진 원문 재시도(목록은 저장본이라 가벼움)

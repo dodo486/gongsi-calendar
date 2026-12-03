@@ -5,10 +5,10 @@ from core.paths import BASE, DATA_DIR, load_json
 
 DART_MARKETS = {"Y": "KOSPI", "K": "KOSDAQ"}                    # DART 목록 corp_cls → 시장 (그 밖은 KOSDAQ 으로 본다)
 KIND_MARKETS = {"K1": "KOSPI", "K2": "KOSDAQ", "K3": "파생"}    # KIND 당일공시 시장 구분 → 시장
-INDICES = [   # quote_code = 시세 허브 KRX 지수 시세 코드
-    {"key": "kospi200", "name": "코스피200", "quote_code": "KPI200", "etf": "KODEX 200", "etf_code": "069500",
+INDICES = [   # quote_code = 시세 허브 KRX 지수 시세 코드, fut = 지수선물 종목코드 기초 두 자리(A + fut + 연도 끝자리 + 월)
+    {"key": "kospi200", "name": "코스피200", "quote_code": "KPI200", "fut": "01", "etf": "KODEX 200", "etf_code": "069500",
      "src": "kodex", "fid": "2ETF01", "level_fund": "KR7102110004"},   # 지수 종가: TIGER 200
-    {"key": "kosdaq150", "name": "코스닥150", "quote_code": "KQI150", "etf": "KODEX 코스닥150", "etf_code": "229200",
+    {"key": "kosdaq150", "name": "코스닥150", "quote_code": "KQI150", "fut": "06", "etf": "KODEX 코스닥150", "etf_code": "229200",
      "src": "kodex", "fid": "2ETF54", "level_fund": "KR7232080002"},   # 지수 종가: TIGER 코스닥150
     {"key": "krx300", "name": "KRX300", "etf": "TIGER KRX300", "etf_code": "292160",
      "src": "tiger", "fund": "KR7292160009", "level_fund": "KR7292160009"},

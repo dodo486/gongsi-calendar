@@ -45,6 +45,9 @@
   .dpc[open]>summary{border-bottom:1px solid var(--line)}
   .dpm{font-size:11px;color:var(--muted);padding:6px 10px}
   .dperr{color:#f87171}
+  .ib{display:block;font-size:12px;margin-top:4px;padding-left:14px}
+  .ib .ibv{font-weight:800;font-size:14px}
+  .ib .ibs{color:var(--muted);font-size:11px}
   .dpi{font-size:12px;margin:0 0 4px}
   .dpi td{padding:4px 8px}
   .dpi th{cursor:default}
@@ -144,9 +147,11 @@
 <script>
 // 배당 페이지 = 이 폴더 + common/ — 데이터는 DATA 아래 DATA_FILES 만 읽는다(따로 배포할 때 이 파일들만 같이 올림)
 const DATA = "../data/out/";
-const DATA_FILES = ["div_book.json","div_sources.json","capital.json","halts.json","divpoints.json","expiries.json","dividend_check.json","div_queue.json"];
+const DATA_FILES = ["div_book.json","div_sources.json","capital.json","halts.json","divpoints.json","indexbasis.json","expiries.json","dividend_check.json","div_queue.json"];
 let BOOK = {rows:[], grades:{}}, ROWS = [], SRC = {rows:[]}, CAPD = {events:[], ongoing_ids:[]}, CAP = [], HALT = [], EXP = [];
 let DP = null;                         // 지수배당포인트(divpoints.json)
+let IB = null;                         // 지수차 베이시스(indexbasis.json) — IB_SECONDS 마다 따로 다시 읽어 카드 머리만 고침
+const IB_SECONDS = 2;
 let QUEUE = {items:[], summary:[], counts:{money:0, all:0}};    // 배당 확인 목록(div_queue.json)
 let sideMode = "today";                // 사이드: today 오늘의 배당공시 · queue 확인 목록 · detail 상세 — 갱신 때 목록이면 다시 그림
 let HOL = new Set(), EXPD = new Set(); // 휴장일·만기일 ISO 날짜 — 캘린더 날짜 빨간 글자·노란 별표
@@ -221,8 +226,9 @@ function dpHtml(){
     const ms = c.months || [];
     h += `<details class="dpc" data-k="${esc(k)}"${_dpOpen.has(k)?" open":""}>
       <summary><b>${esc(c.name)}</b><span class="dpt">${ms.map(m=>f2(m.total)).join(" / ")}pt</span>
+        <span class="ib" data-ix="${esc(c.key)}">${ibHtml(c.key)}</span>
         <span class="dps">${ms.map(m=>`${esc(m.label)} 확정 ${f2(m.confirmed)} · 예상 ${f2(m.estimated)} · 월물미정 ${f2(m.undecided)}`).join("<br>")}</span></summary>
-      <div class="dpm">${esc(c.etf)} PDF ${esc(c.pdf_date)} · ${c.n_stocks}종목 · 지수 ${lvl} (${esc((c.index_date||"").slice(5))} 종가)${c.error?` · <span class="dperr">⚠ 오늘 수집 실패 — 직전본 사용</span>`:""}</div>`;
+      <div class="dpm">${esc(c.etf)} PDF ${esc(c.pdf_date)} · ${c.n_stocks}종목 · 지수 ${lvl} (${esc((c.index_date||"").slice(5))} 종가)${c.error?` · <span class="dperr">⚠ 오늘 수집 실패 — 직전본 사용</span>`:""}</div>${ibItemsHtml(c.key)}`;
     ms.forEach(m=>{
       const items = m.days.flatMap(d => d.items.map(x => ({...x, ex_date:d.ex_date})));
       h += `<div class="dpm"><b>${esc(m.label)}</b> ${md(m.expiry)} 만기 — ${f2(m.total)}pt</div>`;
@@ -238,6 +244,26 @@ function dpHtml(){
     h += `</details>`;
   });
   return h + `</div>`;
+}
+function ibHtml(key){
+  const x = (IB?.indices||[]).find(i=> i.key===key);
+  if(!x) return "";
+  const f2 = v => v==null ? "-" : Number(v).toLocaleString("ko-KR",{minimumFractionDigits:2, maximumFractionDigits:2});
+  const est = x.spot_kind==="NXT 추정" ? ` · NXT ${x.share.NXT}% · 묶음 ${x.share["묶음"]}% · 시장 ${x.share["시장"]}% (추정분 ${x.est_points>0?"+":""}${f2(x.est_points)}pt)` : "";
+  return `베이시스 <span class="ibv" style="color:${x.basis>0?"#ef4444":x.basis<0?"#3b82f6":"var(--muted)"}">${x.basis>0?"+":""}${f2(x.basis)}</span>
+    <span class="ibs">선물 ${f2(x.fut.price)} (${esc(x.fut.code)} ${esc(IB.session)}${IB.live?"":" · 멈춤"}) − 현물 ${f2(x.spot)} (${esc(x.spot_kind)}${est}) · ${esc((IB.generated_at||"").slice(11))}</span>`;
+}
+function ibItemsHtml(key){
+  const x = (IB?.indices||[]).find(i=> i.key===key);
+  if(!x || x.spot_kind!=="NXT 추정" || !x.items.length) return "";
+  return `<div class="dpm"><b>NXT 미체결 종목 추정</b> ${x.items.length}종목 — 묶음(인더스트리) 평균 등락, 없으면 시장(NXT 체결분) 등락 적용</div>
+    <table class="dortab dpi"><thead><tr><th>종목</th><th style="text-align:right">비중</th><th>근거</th><th style="text-align:right">적용 등락</th></tr></thead><tbody>`
+    + x.items.map(i=>`<tr><td class="nm">${esc(i.name)}</td><td class="px">${i.weight}%</td><td>${esc(i.kind==="묶음"?i.group:"시장")}</td><td class="px">${i.move>0?"+":""}${i.move}%</td></tr>`).join("")
+    + `</tbody></table>`;
+}
+async function refreshIb(){
+  try{ IB = await getJSON("indexbasis.json"); }catch(_){ return; }
+  document.querySelectorAll(".ib[data-ix]").forEach(el=> el.innerHTML = ibHtml(el.dataset.ix));
 }
 function bindDp(box){
   box.querySelectorAll(".dp details[data-k]").forEach(el=> el.addEventListener("toggle",()=>{
@@ -755,6 +781,7 @@ async function loadData(){
   try{ CAPD = await getJSON("capital.json"); CAP = CAPD.events; }catch(_){ CAPD = {events:[], ongoing_ids:[]}; CAP = []; }
   try{ HALT = (await getJSON("halts.json")).events||[]; }catch(_){ HALT = []; }
   try{ DP = await getJSON("divpoints.json"); }catch(_){ DP = null; }
+  try{ IB = await getJSON("indexbasis.json"); }catch(_){ IB = null; }
   try{ QUEUE = await getJSON("div_queue.json"); }catch(_){ QUEUE = {items:[], summary:[], counts:{money:0, all:0}}; }
   document.getElementById("queueBtn").textContent = `🔎 확인 목록 ${QUEUE.counts.money}`;
   let chk = null;
@@ -789,6 +816,7 @@ async function boot(){
   await loadData();
   renderDivToday();
   setInterval(()=>{ if(!window.frameElement || window.frameElement.offsetParent) refresh(); }, 30000);   // 30초마다 — 공시캘린더에 끼워져 숨겨져 있으면 쉼
+  setInterval(()=>{ if(!window.frameElement || window.frameElement.offsetParent) refreshIb(); }, IB_SECONDS*1000);
 }
 
 document.getElementById("q").addEventListener("input",e=>{ filters.q=e.target.value; applyFilters(); if(sideMode==="queue") renderQueue(); });

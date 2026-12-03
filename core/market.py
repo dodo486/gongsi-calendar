@@ -41,7 +41,7 @@ except Exception:
 
 # ── 실시간 시세 허브 ──────────────────────────────────────────
 # 실시간 시세는 허브 스레드 한 곳만 KIS 에 요청한다. 소비자는 직접 요청하지 않는다.
-#   watch(이름, on_tick, {피드: 코드들})  구독 — 허브가 한 바퀴 받을 때마다 구독자 자기 스레드에서 on_tick(시간대, 시각)
+#   watch(이름, on_tick, {피드: 코드들})  구독 — 허브가 구독한 피드를 받은 바퀴마다 구독자 자기 스레드에서 on_tick(시간대, 시각)
 #   latest(피드)                        구독한 피드의 최신값 {코드: 값}
 #   get(이름, {피드: 코드들})            최신값 — 처음 묻는 종목만 그 자리에서 받고, 그 뒤로는 허브가 갱신
 #   stats()                             관제탑용 — 피드별·구독자별로 언제 몇 개 받았나
@@ -49,7 +49,8 @@ except Exception:
 KRX_STOCK, KRX_FUT, NXT_STOCK, UN_STOCK = "KRX 주식 시세", "KRX 주식선물 시세", "NXT 주식 시세", "통합 주식 시세"   # 통합 = KRX+NXT, 거래량·거래대금이 두 시장 합
 KRX_STATUS, KRX_INDEX, KRX_BOOK = "KRX 주식 상태", "KRX 지수 시세", "KRX 주식 호가"
 KRX_SPREAD = "KRX 주식선물 스프레드 시세"   # 원월물 − 근월물 한 상품, 값은 원
-PRE, OPEN_AUCTION, REGULAR, AUCTION, FUT_CLOSE, AFTER = "NXT 프리마켓", "개장 동시호가", "정규장", "마감 동시호가", "선물 마감까지", "NXT 애프터마켓"
+KRX_IDX_FUT, KRX_NIGHT_FUT = "KRX 지수선물 시세", "KRX 야간 지수선물 시세"   # 같은 종목코드, 주간 08:45~15:45 · 야간 18:00~다음날 06:00
+PRE, OPEN_AUCTION, REGULAR, AUCTION, FUT_CLOSE, AFTER, NIGHT = "NXT 프리마켓", "개장 동시호가", "정규장", "마감 동시호가", "선물 마감까지", "NXT 애프터마켓", "야간 파생"
 KRX_OPEN, AUCTION_START, KRX_CLOSE = "0900", "1520", "1530"   # 평소 KRX 개장·마감 동시호가 시작·마감
 PHASES = [
     (PRE, "0800", "0830"),
@@ -58,15 +59,18 @@ PHASES = [
     (AUCTION, AUCTION_START, "1531"),   # 랜덤엔드까지
     (FUT_CLOSE, "1531", "1546"),
     (AFTER, "1546", "2000"),
+    (NIGHT, "2000", "2400"),
 ]
+NIGHT_END = "0600"   # 거래일 다음 날 이 시각까지 야간 파생
 ONCE = float("inf")
 SCHEDULE = {   # 시간대: {피드: 받는 주기(초)} — 0 매 바퀴, ONCE 시간대에 들어와서 한 번
-    PRE: {NXT_STOCK: 0, UN_STOCK: 0},
-    OPEN_AUCTION: {KRX_STOCK: 0, KRX_FUT: 0, KRX_SPREAD: 60, NXT_STOCK: 0, UN_STOCK: 0},
-    REGULAR: {KRX_STOCK: 0, KRX_FUT: 0, KRX_SPREAD: 60, KRX_INDEX: 0, KRX_STATUS: 300, UN_STOCK: 0},
-    AUCTION: {KRX_STOCK: 0, KRX_FUT: 0, KRX_SPREAD: 60, KRX_INDEX: 0, KRX_STATUS: 300, KRX_BOOK: 10, UN_STOCK: 0},
-    FUT_CLOSE: {KRX_STOCK: ONCE, KRX_INDEX: ONCE, KRX_FUT: 0, KRX_SPREAD: 60, NXT_STOCK: 0, UN_STOCK: 0},
-    AFTER: {KRX_FUT: ONCE, KRX_SPREAD: ONCE, NXT_STOCK: 300, UN_STOCK: 300},
+    PRE: {NXT_STOCK: 0, UN_STOCK: 0, KRX_NIGHT_FUT: ONCE},
+    OPEN_AUCTION: {KRX_STOCK: 0, KRX_FUT: 0, KRX_SPREAD: 60, NXT_STOCK: 0, UN_STOCK: 0, KRX_IDX_FUT: 0},
+    REGULAR: {KRX_STOCK: 0, KRX_FUT: 0, KRX_SPREAD: 60, KRX_INDEX: 0, KRX_STATUS: 300, UN_STOCK: 0, KRX_IDX_FUT: 0},
+    AUCTION: {KRX_STOCK: 0, KRX_FUT: 0, KRX_SPREAD: 60, KRX_INDEX: 0, KRX_STATUS: 300, KRX_BOOK: 10, UN_STOCK: 0, KRX_IDX_FUT: 0},
+    FUT_CLOSE: {KRX_STOCK: ONCE, KRX_INDEX: ONCE, KRX_FUT: 0, KRX_SPREAD: 60, NXT_STOCK: 0, UN_STOCK: 0, KRX_IDX_FUT: 0},
+    AFTER: {KRX_FUT: ONCE, KRX_SPREAD: ONCE, NXT_STOCK: 10, UN_STOCK: 300, KRX_IDX_FUT: ONCE, KRX_NIGHT_FUT: 2},
+    NIGHT: {KRX_NIGHT_FUT: 2},
 }
 ROUND_SECONDS = 1   # 한 바퀴 최소 간격
 CALENDAR_SECONDS = 86400   # KIS 휴장일 달력 — KIS 권장 하루 1회
@@ -91,6 +95,8 @@ _FETCH = {   # 피드: 받는 법({피드: 코드들} → {피드: {코드: 값}
     KRX_STATUS: lambda due: {KRX_STATUS: md.quote(due[KRX_STATUS])},
     KRX_BOOK: lambda due: {KRX_BOOK: md.orderbook(due[KRX_BOOK], "KRX")},
     KRX_INDEX: lambda due: {KRX_INDEX: {c: md.index_rate(c) for c in due[KRX_INDEX]}},
+    KRX_IDX_FUT: lambda due: {KRX_IDX_FUT: md.futures_quote(due[KRX_IDX_FUT], "F")},
+    KRX_NIGHT_FUT: lambda due: {KRX_NIGHT_FUT: md.futures_quote(due[KRX_NIGHT_FUT], "CM")},
 }
 FEEDS = tuple(_FETCH)
 _lock = threading.Lock()
@@ -117,10 +123,12 @@ def krx_hours(d):
 
 
 def phase_of(now):
-    """거래일 시간대 이름 / 장 밖이면 None."""
+    """거래일 시간대 이름 / 장 밖이면 None. 자정 뒤 NIGHT_END 까지는 전날이 거래일이면 야간 파생."""
+    t = now.hour * 60 + now.minute
+    if t < minutes(NIGHT_END):
+        return NIGHT if is_business_day(now.date() - datetime.timedelta(days=1)) else None
     if not is_business_day(now.date()):
         return None
-    t = now.hour * 60 + now.minute
     return next((name for name, start, end in PHASES if _minute(start, now.date()) <= t < _minute(end, now.date())), None)
 
 
@@ -153,13 +161,13 @@ def latest(feed):
 
 
 def get(name, feeds):
-    """{피드: 코드들} 의 최신값 {피드: {코드: 값}}. 처음 묻는 종목만 그 자리에서 받고, 그 뒤로는 허브가 갱신한다."""
+    """{피드: 코드들} 의 최신값 {피드: {코드: 값}}. 아직 값이 없는 종목(처음 묻거나 받기 실패)만 그 자리에서 받고, 그 뒤로는 허브가 갱신한다."""
     feeds = {f: list(dict.fromkeys(codes)) for f, codes in feeds.items()}
     with _lock:
         subs = _subs.setdefault(name, {})
         for f, codes in feeds.items():
             subs[f] = list(dict.fromkeys(subs.get(f, []) + codes))
-        miss = {f: [c for c in codes if c not in _latest[f]] for f, codes in feeds.items()}
+        miss = {f: [c for c in codes if not _latest[f].get(c)] for f, codes in feeds.items()}
     _fetch(miss)
     with _lock:
         _served[name] = time.time()
@@ -218,8 +226,9 @@ def _loop():
         if due:
             with _lock:
                 _state.update(round=time.time() - t0, round_at=time.time(), tick=(phase, now))
-                for wake in _wake.values():
-                    wake.set()
+                for name, wake in _wake.items():
+                    if any(f in due for f in _subs[name]):
+                        wake.set()
         time.sleep(max(ROUND_SECONDS - (time.time() - t0), 0) if due else IDLE_SECONDS)
 
 
