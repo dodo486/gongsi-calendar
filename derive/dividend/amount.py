@@ -3,12 +3,13 @@
 신호는 재료만 읽고 의견만 낸다 — 서로 모름. 값 의견(SIGNALS: {value, per, basis}, 회사 정책은 해석마다 정책 줄 목록)과
 최소 의견(BOUNDS: 이 금액 아래로는 안 줌). per 연간 = 연간 DPS, 회차 = 이번 회차 DPS. 참고 신호(REFERENCE)는 보여 주고 채점만 함.
 판단부(company·estimate)만 의견들을 만나게 해 STEPS 순서로 금액 하나로 모은다.
-USES = 신호마다 읽는 재료(확인 목록이 "이 금액에 쓰인 재료"를 고를 때)"""
+신호가 꺼낸 재료는 창고(Shelf)가 기록 — 금액에 쓰인 재료 = 고른 신호가 꺼낸 재료(확인 목록·엑셀 메모), 그중 예상 재료가 있으면 결과는 [예상]"""
 import math, statistics
 from core.krx_cal import iso
 from core import futures
 from derive.dividend import law
 from derive.dividend.facts import spiked, SPECIAL_MULT, GROUP, NET_BASES, policy_text
+from derive.dividend.inputs import ITEM_OF
 
 CONS_MIN, CONS_DAYS = 3, 90   # 컨센을 믿는 기관 수·기준일 신선도
 DOUBT = 0.3   # 시장 대조 — 컨센을 쓴 회차에서 우리 값이 컨센과 이만큼 넘게 다르면 확인 목록(오독 의심)
@@ -30,9 +31,6 @@ STEPS = ("신호 — 이력(방식 배율)·회사 정책(해석마다)·컨센�
          "이번 회차로(this_round) — 연간 값은 올해 이미 정한 배당을 빼고 남은 회차 수로 나눔",
          "우리 값 — 회사가 금액을 밝혔으면 그 금액, 아니면 이력 값과 바닥(회사 정책·고배당 요건·그해 분기·중간 금액) 중 큰 값, 직전 금액 단위로 맞춤",
          f"시장 대조 — 믿을 만한 컨센(결산·기관 {CONS_MIN}곳 이상·{CONS_DAYS}일 안)이 있고 그 뒤 회사 공시가 없으면 컨센(우리 값과 {DOUBT:.0%} 넘게 다르면 확인 목록), 아니면 우리 값")   # 금액 단계 — 장부·엑셀은 이 표를 읽음
-USES = {"history": ("작년 결산 몫", "작년 연간 DPS", "올해 이미 정한 배당", "올해 지배순이익"), "consensus_left": ("연간 컨센 DPS", "컨센 기관 수", "올해 이미 정한 배당"),
-        "payout_eps": ("과거 배당성향(3년)", "올해 지배순이익", "올해 이미 정한 배당"), "spread": ("스프레드 시세",),
-        "stated": ("회사 정책", "올해 지배순이익", "주식 수", "현금 몫(총환원 중 배당)", "작년 연간 DPS", "올해 이미 정한 배당", "부채비율", "고배당기업")}
 
 
 AMOUNT_GRADES = {   # 금액 구분 = 그 숫자를 누가 냈나. 날짜 구분(date.GRADES)과 같은 태그. 장부·화면·엑셀은 이 표만 읽음
@@ -166,8 +164,8 @@ def policy_levels(x, view):
                 skip(p, f"분모가 {BASE_NAME.get(p['base'], p['base'] or '알 수 없는 값')} 기준이라 금액으로 못 바꿈" + (" — 공격 해석에서 순이익으로 근사" if p["base"] == "조정" else ""))
             else:
                 rate = (p["lo"] + p["hi"]) / 2 if p["hi"] else p["lo"]
-                base, base_txt = ((x["sep_eps"], f"{x['sep_txt']} ÷ {sh / 1e8:,.2f}억주") if x["sep_eps"] and (p["base"] == "별도" or p["base"] == "조정" and eps <= 0)
-                                  else (eps, x["eps_txt"]))
+                base, base_txt, ni_item = ((x["sep_eps"], f"{x['sep_txt']} ÷ {sh / 1e8:,.2f}억주", "올해 별도 순이익")
+                                           if x["sep_eps"] and (p["base"] == "별도" or p["base"] == "조정" and eps <= 0) else (eps, x["eps_txt"], "올해 지배순이익"))
                 k = 1 if kind == "payout" else share
                 name = "목표 배당성향" if kind == "payout" else "총주주환원율"
                 if base <= 0:
@@ -179,7 +177,7 @@ def policy_levels(x, view):
                 else:
                     value = rate / 100 * base * k
                     out.append({"role": "level", "pol": p, "value": value, "floor": kind == "payout" and p["hi"] is None,
-                                "uses": ["올해 지배순이익"] + ([] if kind == "payout" else ["현금 몫"]),
+                                "uses": [ni_item] + ([] if kind == "payout" else ["현금 몫(총환원 중 배당)"]),
                                 "rules": unsure + (["조정 이익"] if p["base"] == "조정" else []),
                                 "why": f"{src(p)} {name} {rate:g}%{more(p)} × 주당 {base:,.0f}원({base_txt}"
                                        + (", 조정 이익을 순이익으로)" if p["base"] == "조정" else ")")
@@ -197,7 +195,7 @@ def policy_levels(x, view):
                 now = 1 if INTERPRET["배당수입 시점"][view] else p.get("now", 1)
                 cash = loose and INTERPRET["현금 몫"][view]
                 value = p["lo"] * now * (1 if cash else share) / sh
-                out.append({"role": "level", "pol": p, "value": value, "floor": False, "uses": ["주식 수", "현금 몫"],
+                out.append({"role": "level", "pol": p, "value": value, "floor": False, "uses": ["주식 수", "현금 몫(총환원 중 배당)"],
                             "rules": unsure + [r for r, on in (("배당수입 시점", late), ("현금 몫", loose)) if on],
                             "why": f"{src(p)} 총주주환원 {p['lo'] / 1e8:,.0f}억원{more(p)}" + (f" × 올해 들어온 몫 {now:.0%}({p['now_txt']})" if now < 1 else " 전부 이번에" if late else "")
                                    + (" 전부 현금" if cash else f" × 현금 {share:.0%}({share_txt})") + f" ÷ {sh / 1e8:,.2f}억주",
@@ -317,6 +315,20 @@ def company(x, ops):
 
 NAMES = {"history": "이력", "consensus_left": "컨센", "payout_eps": "성향×이익", "stated": "회사 정책", "spread": "SP 내재배당"}
 
+class Shelf(dict):
+    """재료 창고 — 신호가 꺼낸 재료 칸을 기록(taken). 꺼낸 칸 = 그 신호의 쓴 재료(inputs.ITEM_OF 로 재료표 줄)"""
+    def __init__(self, v):
+        super().__init__(v)
+        self.taken = set()
+
+    def __getitem__(self, k):
+        self.taken.add(k)
+        return super().__getitem__(k)
+
+    def get(self, k, default=None):
+        self.taken.add(k)
+        return super().get(k, default)
+
 def this_round(x, c, key="value"):
     """연간 값 → 이번 회차 금액(회차 나누기). 연간이면 올해 이미 정한 배당을 빼고 남은 회차 수로 나눔(이미 정한 배당을 빼는 유일한 곳)"""
     return c[key] if c["per"] == "회차" else (c[key] - x["paid"]) / x["left"]
@@ -341,7 +353,8 @@ def estimate(x):
     hist = [v for f in range(fy - 5, fy) if (v := x["ni_by"].get(f)) and v > 0]
     special = (f"특별배당 가능성 — 특별배당 준 적 있음 + 올해 지배순이익 {x['ni'] / 1e8:,.0f}억이 평소({statistics.median(hist) / 1e8:,.0f}억)의 {SPECIAL_MULT}배 넘음"
                if final and x["special_seen"] and x["ni"] is not None and spiked(hist, x["ni"]) else "")
-    ops = {s.__name__: s(x) for s, types in SIGNALS + BOUNDS if t in types}   # 신호마다 의견 — 서로 모름
+    shelves = {s.__name__: Shelf(x) for s, types in SIGNALS + BOUNDS if t in types}   # 신호마다 창고 — 꺼낸 재료를 기록
+    ops = {s.__name__: s(shelves[s.__name__]) for s, types in SIGNALS + BOUNDS if t in types}   # 신호마다 의견 — 서로 모름
     got = {s.__name__: ops[s.__name__] for s, types in SIGNALS if t in types}
     got["stated"] = st = company(x, ops) if "stated" in got else None
     c = got.get("consensus_left")
@@ -398,8 +411,12 @@ def estimate(x):
         explain[k] = {"steps": (ex["steps"] if ex else [c_["basis"]] if c_["value"] is not None else []) + (steps(c_, "value", raws[k], cands[k]["value"] if k in cands else None) if k in raws else []),
                       "aggr_steps": ex.get("aggr_steps", []) + (steps(c_, "aggr", round(this_round(x, c_, "aggr")), aggr or None) if ex.get("aggr_steps") else []),
                       "used": [pol_out(p) for p in ex.get("used", [])],
-                      "uses": None if "uses" not in ex else ex["uses"] + (["올해 이미 정한 배당"] if c_["per"] == "연간" and paid_txt else []),
+                      "uses": list(dict.fromkeys((ex["uses"] if "uses" in ex else [ITEM_OF[f] for f in shelves[k].taken if f in ITEM_OF])
+                                                 + (["올해 이미 정한 배당"] if c_["per"] == "연간" and paid_txt else []))),
                       "skipped": [{**pol_out(p), "why": why, "open": op} for p, why, op in ex.get("skipped", []) if p]}
+    uses = explain[pick]["uses"] if value else []
+    lean = [f"{i} — {x['guess'][i]}" for i in uses if i in x["guess"]] + ([f"과거 배당 습관({got['history'].get('method', '직전 회차')}) 그대로 간다고 봄"] if value and pick == "history" else [])
+    sure = "" if not value else "계산 확정" if pick == "stated" and not lean else "예상"   # 계산 확정 = 회사가 밝힌 규칙·금액에 확정 재료만 넣음
     basis = got[pick]["basis"] if value and got.get(pick) and got[pick].get("basis") else ""
     basis = basis + ("" if not value or got[pick]["per"] == "회차" else paid_txt) + note
     empty = (f"작년({fy - 1}) 결산배당 안 함 — 올해 근거({x['evidence'] or '없음'})로는 금액을 못 정함" if final and x["last_final"] == 0 else "금액 이력 없음")
@@ -417,4 +434,5 @@ def estimate(x):
             "amount_method": (got.get("history") or {}).get("method", ""),
             "amount_signals": [{k: c_[k] for k in ("signal", "name", "value", "basis", "grade")} for c_ in cands.values()],
             "amount_cands": " · ".join(f"{c_['name']} {c_['value']:,}원" for c_ in cands.values()),
-            "amount_pick": pick if value else "", "amount_uses": list(USES.get(pick, ())) if value else [], "amount_grade": grade}
+            "amount_pick": pick if value else "", "amount_uses": uses, "amount_grade": grade,
+            "amount_sure": sure, "amount_lean": lean}   # 확정도(계산 확정·예상)와 기댄 예상 재료

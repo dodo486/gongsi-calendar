@@ -454,7 +454,8 @@ function showDetail(e){
         <div class="row">종목코드 ${esc(e.code||"-")} · <b style="color:var(--est)">예상 ${esc(e.div_type||"배당")}</b> (공시 기반 추정)</div>
         <div class="row">📶 <b>${esc(e.headline)}</b> <span class="grade">${esc(e.grade_label)}</span></div>
         <div class="big" style="color:var(--est)">${e.per_share?won(e.per_share)+"원":"금액 미정"} <span style="font-size:13px;color:var(--muted)">/주 (예상)</span></div>
-        <div class="row">💰 <span class="grade">${esc((BOOK.amount_grades[e.amount_grade] || {}).label || "")}</span> <span style="color:var(--muted)">${esc((BOOK.amount_grades[e.amount_grade] || {}).desc || "")}</span></div>
+        <div class="row">💰 <span class="grade">${esc((BOOK.amount_grades[e.amount_grade] || {}).label || "")}</span>${e.amount_sure ? ` <span class="grade">[${esc(e.amount_sure)}]</span>` : ""} <span style="color:var(--muted)">${esc((BOOK.amount_grades[e.amount_grade] || {}).desc || "")}</span></div>
+        ${(e.amount_lean || []).length ? `<div class="row" style="color:var(--muted)">기댄 예상: ${e.amount_lean.map(esc).join(" · ")}</div>` : ""}
         <div class="row">🗓️ 예상 배당매수일(T-2) <b style="color:var(--est)">${esc(e.confirm_date||"-")}</b></div>
         <div class="row">🚫 예상 배당락일(T-1) ${esc(e.ex_date||"-")}</div>
         <div class="row">📌 예상 배당기준일 ${esc(e.record_date)} <span style="color:var(--muted)">(${esc(e.quarter)} · 결산기말·분기말 ${esc(e.quarter_end)})</span></div>

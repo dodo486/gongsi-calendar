@@ -404,42 +404,44 @@ def nf(ctx, basis, freq, fy, q, item):
 NI_ITEM = {"연결": "당기순이익(지배)", "별도": "당기순이익"}
 
 def net_income(ctx, fy, basis):
-    """사업연도 순이익(원, 연결은 지배) → (값, 근거, 실적·분기·추정) — 연간 실적 > 분기 합(실적이 하나라도 있으면: 실적 + 남은 분기 추정,
-    추정 없는 분기는 작년 같은 분기 실적 — 연간 추정보다 최근 실적을 담고, 지주사처럼 분기마다 이익이 다른 회사도 작년 모양을 따름) > 연간 추정. 모르면 (None, "", "")"""
+    """사업연도 순이익(원, 연결은 지배) → (값, 근거, 실적·분기·추정, 예상분) — 연간 실적 > 분기 합(실적이 하나라도 있으면: 실적 + 남은 분기 추정,
+    추정 없는 분기는 작년 같은 분기 실적 — 연간 추정보다 최근 실적을 담고, 지주사처럼 분기마다 이익이 다른 회사도 작년 모양을 따름) > 연간 추정.
+    예상분 = 값 중 아직 실적이 아닌 몫의 설명("" 이면 전부 실적 = 확정). 모르면 (None, "", "", "")"""
     item = NI_ITEM[basis]
     v, est = nf(ctx, basis, "Y", fy, 4, item)
     if v is not None and not est:
-        return v * 1e8, f"{fy} {basis} {item} 실적 {v:,.0f}억(네이버)", "실적"
+        return v * 1e8, f"{fy} {basis} {item} 실적 {v:,.0f}억(네이버)", "실적", ""
     qs = [nf(ctx, basis, "Q", fy, q, item) for q in (1, 2, 3, 4)]
     if any(x is not None and not e for x, e in qs):
         qs = [(x, "실적" if not e else "추정") if x is not None else (nf(ctx, basis, "Q", fy - 1, q, item)[0], "작년 같은 분기")
               for q, (x, e) in zip((1, 2, 3, 4), qs)]
         if all(x is not None for x, _ in qs):
             by = {}
-            for x, how in qs:
-                by.setdefault(how, []).append(x)
-            return (sum(x for x, _ in qs) * 1e8, f"{fy} {basis} 분기 {item} " + " + ".join(f"{how} {len(xs)}개 {sum(xs):,.0f}억" for how, xs in by.items()) + "(네이버)",
-                    "분기")
+            for q, (x, how) in zip((1, 2, 3, 4), qs):
+                by.setdefault(how, []).append((q, x))
+            return (sum(x for x, _ in qs) * 1e8, f"{fy} {basis} 분기 {item} " + " + ".join(f"{how} {len(xs)}개 {sum(x for _, x in xs):,.0f}억" for how, xs in by.items()) + "(네이버)",
+                    "분기", " · ".join(f"{q}분기 {how} {x:,.0f}억" for how, xs in by.items() if how != "실적" for q, x in xs))
     if v is not None:
-        return v * 1e8, f"{fy} {basis} {item} 추정 {v:,.0f}억(네이버)", "추정"
-    return None, "", ""
+        return v * 1e8, f"{fy} {basis} {item} 추정 {v:,.0f}억(네이버)", "추정", f"{fy} 연간 추정"
+    return None, "", "", ""
 
 def owner_ni(ctx, fy, sh=0):
-    """사업연도 지배순이익(원) → (값, 근거) — 금액 재료가 쓰는 순이익은 이것 하나(EPS 는 이 값 ÷ 배당대상 주식 수).
-    연결 연간 실적 > 잠정 실적 발표 EPS × 주식 수 > 연결 분기 합·연간 추정(net_income) > 별도(연결이 없는 회사) > 네이버 컨센 EPS × 주식 수. 모르면 (None, "")"""
-    v, txt, how = net_income(ctx, fy, "연결")
+    """사업연도 지배순이익(원) → (값, 근거, 예상분) — 금액 재료가 쓰는 순이익은 이것 하나(EPS 는 이 값 ÷ 배당대상 주식 수).
+    연결 연간 실적 > 잠정 실적 발표 EPS × 주식 수 > 연결 분기 합·연간 추정(net_income) > 별도(연결이 없는 회사) > 네이버 컨센 EPS × 주식 수.
+    예상분 "" = 확정(실적). 모르면 (None, "", "")"""
+    v, txt, how, guess = net_income(ctx, fy, "연결")
     if how == "실적":
-        return v, txt
+        return v, txt, ""
     a = cons_of(ctx, fy, "eps_act")
     if a and sh:
-        return a["eps_act"] * sh, f"{iso(a['date'])} 실적 발표 EPS {a['eps_act']:,}원 × {sh / 1e8:,.2f}억주"
+        return a["eps_act"] * sh, f"{iso(a['date'])} 실적 발표 EPS {a['eps_act']:,}원 × {sh / 1e8:,.2f}억주", ""
     if v is not None:
-        return v, txt
-    v, txt, _ = net_income(ctx, fy, "별도")
+        return v, txt, guess
+    v, txt, _, guess = net_income(ctx, fy, "별도")
     if v is not None:
-        return v, txt
+        return v, txt, guess
     c = cons_of(ctx, fy, "eps")
-    return (c["eps"] * sh, f"{iso(c['date'])} 네이버 컨센 EPS {c['eps']:,}원 × {sh / 1e8:,.2f}억주") if c and sh else (None, "")
+    return (c["eps"] * sh, f"{iso(c['date'])} 네이버 컨센 EPS {c['eps']:,}원 × {sh / 1e8:,.2f}억주", "네이버 컨센 EPS") if c and sh else (None, "", "")
 
 def debt_ratio(ctx):
     """부채비율(부채 ÷ 자본) — 네이버 가장 최근 분기 실적, 연결 없으면 별도 → (비율, 근거), 모르면 (None, "")"""

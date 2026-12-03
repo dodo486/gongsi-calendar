@@ -30,6 +30,9 @@ METHODS = {   # 이력 방식 — 연간 DPS(KIND)·지배순이익 이력으로
 
 OVERRIDE = {"올해 지배순이익": ("ni",), "작년 연간 DPS": ("prev_adj",), "작년 결산 몫": ("last_final",), "올해 이미 정한 배당": ("paid",),
             "주식 수": ("shares",), "연간 컨센 DPS": ("cons_dps",), "현금 몫(총환원 중 배당)": ("share",)}   # 사람이 고칠 수 있는 재료 → 계산용 값 칸
+ITEM_OF = {"ni": "올해 지배순이익", "eps": "올해 지배순이익", "sep_eps": "올해 별도 순이익", "prev_adj": "작년 연간 DPS", "last_final": "작년 결산 몫",
+           "paid": "올해 이미 정한 배당", "shares": "주식 수", "cons_dps": "연간 컨센 DPS", "cons_n": "컨센 기관 수", "share": "현금 몫(총환원 중 배당)",
+           "pays": "과거 배당성향(3년)", "high_div": "고배당기업", "debt": "부채비율", "spread": "스프레드 시세", "policy": "회사 정책"}   # 계산용 값 칸 → 재료표 줄(금액이 꺼낸 재료 = 이 금액에 쓰인 재료)
 
 
 def contexts():
@@ -261,8 +264,9 @@ def for_amount(ctx, t, fy, rec, today, year):
     """한 회차의 금액 재료 = 사업연도 재료(year = for_year) + 회차 재료(주식 수·분할 보정은 예상 기준일 rec 기준). 회차 원본은 넘기지 않고 쓸 사실만 여기서 정함.
     순이익은 지배순이익(ni, facts.owner_ni) 하나 — EPS 는 ni ÷ 주식 수(사람이 고친 값 반영 뒤)"""
     sh, sh_txt = shares(ctx, rec)
-    ni, ni_txt = owner_ni(ctx, fy, sh)
-    (sep, sep_txt, _), (debt, debt_txt), cons, pol, hd = year["sep"], year["debt"], year["cons"], year["pol"], year["high_div"]
+    ni, ni_txt, ni_guess = owner_ni(ctx, fy, sh)
+    (sep, sep_txt, _, sep_guess), (debt, debt_txt), cons, pol, hd = year["sep"], year["debt"], year["cons"], year["pol"], year["high_div"]
+    ahead = [m for m in ctx["treasury"] if today < m["date"] <= rec]   # 예상 기준일까지 남은 자사주 신고 수량(기간 끝에 넣음)
     rounds = [{**r, "adj": share_factor(ctx["splits"], r["record"], rec)} for r in ctx["rounds"]]
     ex_of = lambda record: to_date(t_minus(iso(record), 1))
     exp = lambda ym: expiry_of(int(ym[:4]), int(ym[4:]))
@@ -296,6 +300,10 @@ def for_amount(ctx, t, fy, rec, today, year):
             v[k] = {"date": datetime.date.today(), "dps": val} if k == "cons_dps" else val
     v["eps"] = v["ni"] / v["shares"] if v["ni"] is not None and v["shares"] else 0
     v["eps_txt"] = f"{v['ni_txt'] or '사람이 고친 값'} ÷ {v['shares'] / 1e8:,.2f}억주" if v["eps"] else ""
+    v["guess"] = {item: why for item, why in (   # 재료 중 아직 확정이 아닌 것(예상분) — 이 재료에 기댄 금액은 [예상]
+        ("올해 지배순이익", ni_guess), ("올해 별도 순이익", sep_guess), ("연간 컨센 DPS", "증권사 예상(네이버 컨센)"),
+        ("주식 수", f"예상 기준일까지 남은 자사주 신고 {abs(sum(m['delta'] for m in ahead)):,.0f}주를 기간 끝에 넣음" if ahead else ""),
+        ("현금 몫(총환원 중 배당)", "과거 현금·자사주 비율을 올해에 가정" if v["share"] is not None and not v["share_src"] else "")) if why and item not in fixed}
     def row(item, value, status, src="", check="자동", sig=""):
         sig = sig or f"{item}|{value}"   # 값이 바뀌면 열쇠도 바뀌어 다시 확인
         man = item in fixed or sig in ctx["human_sigs"]
@@ -304,6 +312,7 @@ def for_amount(ctx, t, fy, rec, today, year):
     c_dps, ni, eps, sh, share, payouts, known_p = v["cons_dps"], v["ni"], v["eps"], v["shares"], v["share"], year["payouts"], year["paid_known"]
     table = [
         row("올해 지배순이익", f"{ni / 1e8:,.0f}억" + (f"(주당 {eps:,.0f}원)" if eps else "") if ni is not None else "", "있음" if ni is not None else "모름", ni_txt),
+        row("올해 별도 순이익", f"{sep / 1e8:,.0f}억" if sep is not None else "", "있음" if sep is not None else "모름", sep_txt),
         row("과거 배당성향(3년)", " · ".join(f"{y} {x:g}%" for y, x in payouts.items()), "있음" if len(payouts) == 3 else "모름" if payouts else "없음", "네이버 현금배당성향(지배 기준)"),
         row("작년 연간 DPS", f"{v['prev_adj']:,.0f}원" if v["prev_adj"] else "", "있음" if v["prev_adj"] else "없음", "KIND 배당정보·공시 회차"),
         row("작년 결산 몫", f"{v['last_final']:,.0f}원" if v["last_final"] else "", "있음" if v["last_final"] else "안 함" if v["last_final"] == 0 else "모름",
@@ -326,4 +335,6 @@ def for_amount(ctx, t, fy, rec, today, year):
         table.append({**row("회사 정책", policy_text([r]), "의심" if r["check"] == "판독자 다름" else "있음",
                             f"{iso(r['date'])} {r.get('title', '')} — {r.get('text', '')[:80]}", r["check"], r["sig"]),
                       **({"fix": fx, "fix_text": policy_text([fx])} if fx else {})})
+    for r in table:
+        r.update({"guess": v["guess"][r["item"]]} if r["item"] in v["guess"] else {})
     return {"v": v, "table": table}

@@ -15,7 +15,7 @@ from derive.dividend.facts import quarter_owner, pattern, cons_of, policy_text
 from derive.dividend.inputs import contexts, view, for_date
 from derive.dividend import predict
 from derive.dividend.date import GRADES, TAGS, END_WORD, FLOAT_FROM, judge, ladder, grade_out
-from derive.dividend.amount import AMOUNT_GRADES, SIGNALS, NAMES, INTERPRET, RANGE, VIEWS, STEPS, USES
+from derive.dividend.amount import AMOUNT_GRADES, SIGNALS, NAMES, INTERPRET, RANGE, VIEWS, STEPS
 
 FILED_DAYS = 90   # 공시 회차는 최근 접수분만 (지난 회차는 companies 이력)
 
@@ -46,7 +46,8 @@ def _signal_memo(ex, rules, inputs):
     if ex.get("skipped"):
         parts += [["■ 읽었지만 계산에 안 쓴 정책"] + [f"· {p['read']}: {p['why']}\n  ({p['src']}){seen(p)}" for p in ex["skipped"]]]
     if inputs:
-        parts += [["■ 쓴 재료"] + [f"{x['item']}: {x['value'] or '(' + x['status'] + ')'}\n  (출처: {x['src']})" for x in inputs]]
+        parts += [["■ 쓴 재료"] + [f"{x['item']}: {x['value'] or '(' + x['status'] + ')'}\n  (출처: {x['src']})" + (f"\n  예상분: {x['guess']}" if x.get("guess") else "")
+                                 for x in inputs]]
     return "\n\n".join("\n".join(p) for p in parts)
 
 def _md(d):
@@ -165,15 +166,15 @@ def build():
                    lambda r: "\n\n".join(x for x in (r.get("amount_basis"), *(f"{k} {r['amount_range'][k]:,}원 — {w}" for k, w in r.get("amount_range_why", {}).items() if w),
                                                      r.get("amount_special"), r.get("amount_surprise")) if x)),
                   ("금액 구분", "금액", "배당 범위를 가져온 신호 칸(노란 칸) — 색은 그 값을 낸 쪽의 확실도(설명 탭 금액 구분 표). 메모에 그 확실도 뜻", "amount", 20,
-                   lambda r: f"[{AMOUNT_GRADES[r['amount_grade']]['tag']}] {NAMES[r['amount_pick']] if r.get('amount_pick') else r['amount_grade']}" if r.get("amount_grade") in AMOUNT_GRADES else "",
-                   lambda r: AMOUNT_GRADES.get(r.get("amount_grade"), {}).get("desc", ""))] \
+                   lambda r: f"[{r.get('amount_sure') or AMOUNT_GRADES[r['amount_grade']]['tag']}] {NAMES[r['amount_pick']] if r.get('amount_pick') else r['amount_grade']}" if r.get("amount_grade") in AMOUNT_GRADES else "",
+                   lambda r: "\n".join([AMOUNT_GRADES.get(r.get("amount_grade"), {}).get("desc", "")] + (["■ 기댄 예상"] + r["amount_lean"] if r.get("amount_lean") else [])))] \
         + [(sig_col(k), "신호", f"{NAMES[k]} 신호({'·'.join(types[k])})가 낸 이번 회차 금액 그대로(우리 단위 맞추기·바닥 전) — 배당 범위로 고른 신호와 그와 같은 값을 낸 신호는 칸을 칠함. "
                                  "해석이 갈린 신호는 기본~공격. 메모에 근거와 쓴 재료", None, 12,
             lambda r, k=k: f"{v:,}~{a:,}" if (a := r.get("amount_raw_aggr", {}).get(k)) and (v := r["amount_raw"].get(k)) is not None
                            else f"~{a:,}" if a else r.get("amount_raw", {}).get(k, ""),
             lambda r, k=k: _signal_memo(r.get("amount_explain", {}).get(k, {}), r.get("amount_rules", []),
                                         [x for x in r.get("amount_inputs", []) if x["item"] != "회사 정책"
-                                         and (x["item"] in USES[k] if (u := r.get("amount_explain", {}).get(k, {}).get("uses")) is None else any(x["item"].startswith(i) for i in u))]))
+                                         and any(x["item"].startswith(i) for i in r.get("amount_explain", {}).get(k, {}).get("uses") or [])]))
            for k in XL_SIGNALS]
     for r in rows:
         r["xl"] = {name: get(r) for name, *_, get, _ in xl}
