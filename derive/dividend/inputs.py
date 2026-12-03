@@ -19,14 +19,6 @@ CASH_SHARE_YEARS = 3   # 총환원 중 현금배당 비율 = 최근 이만큼 �
 FIXED_BAND = 1.01   # 고정 — 최근 3년 연간 DPS 변동이 이만큼 이내
 LINK_UP, LINK_TIMES, LINK_SHARE = 1.1, 2, 0.6   # 이익 연동 — 이익이 10% 넘게 는 해가 2번 이상이고 그중 60% 이상 해에 DPS 를 올림
 STEP_TIMES = 2   # 누진 — 최근 4년 안 깎고 이만큼 이상 올림
-METHODS = {   # 이력 방식 — 연간 DPS(KIND)·지배순이익 이력으로 정함. 2014~2020 으로 정하고 2021~2025 로 시험(_workspace/06_method/A_results.md, 기준선 = 작년 그대로)
-    "불규칙": "최근 4년 안에 무배당 해가 있음 — 직전 반복",
-    "고정": "최근 3년 연간 DPS 변동 1% 이하 — 직전 반복(시험 오차 중앙 0%)",
-    "이익 연동": "이익이 10% 넘게 는 해가 2번 이상이고 그중 60% 이상 해에 배당을 올림 — 직전 × (1 + 올해 이익 증가율 ÷ 2, 증가율 50%에서 자름), 이익이 줄면 직전"
-              "(시험 오차 중앙 11.1% · 기준선 16.7%)",
-    "누진": "최근 4년 안 깎고 2번 이상 올림 — 직전 × (1 + 최근 3년 증가율 가운데 ÷ 2)(시험 7.9% · 기준선 12.5%)",
-    "유지": "위에 안 맞음 — 직전 반복",
-}
 
 OVERRIDE = {"올해 지배순이익": ("ni",), "작년 연간 DPS": ("prev_adj",), "작년 결산 몫": ("last_final",), "올해 이미 정한 배당": ("paid",),
             "주식 수": ("shares",), "연간 컨센 DPS": ("cons_dps",), "현금 몫(총환원 중 배당)": ("share",)}   # 사람이 고칠 수 있는 재료 → 계산용 값 칸
@@ -223,7 +215,7 @@ def for_date(ctx, t, fy, q):
 
 def for_year(ctx, fy, today):
     """회사 × 사업연도 금액 재료 — 회차(예상 기준일)와 상관없는 것만, 종목·사업연도마다 한 번. 재무 숫자는 네이버 기업분석.
-    habit = 배당 이력 방식(amount.METHODS) — 연간 DPS(KIND, 사업연도 말 주식 기준 분할 보정 — 비율만 봄)·지배순이익 이력으로 정함"""
+    habit = 배당 이력 방식(불규칙·고정·이익 연동·누진·유지, 문서 2부 이력 방식 표) — 특별배당을 뺀 연간 DPS(KIND, 사업연도 말 주식 기준 분할 보정 — 비율만 봄)·지배순이익 이력으로 정함"""
     cons = ctx["nfin"].get("컨센", {}).get("v", {})
     pol = policy(ctx, fy)
     share, share_txt, share_src = cash_share(ctx, fy)
@@ -236,17 +228,19 @@ def for_year(ctx, fy, today):
             now[k] = {"now": min(got / aim["lo"], 1), "now_txt": f"{s['name']} {fy}년 안에 정한 배당 {got / 1e12:,.1f}조 ÷ 밝힌 {fy} 현금 {aim['lo'] / 1e12:,.1f}조"}
     payouts = {fy - i: x for i in (3, 2, 1) if (x := nf(ctx, "연결", "Y", fy - i, 4, "현금배당성향(%)")[0]) and x > 0}   # 네이버 현금배당성향(지배 기준)
     c_dps = cons_of(ctx, fy, "dps")
-    news = max([st["date"] for st in ctx["statements"]] + [h["known"] for h in ctx["high_div"].values()] + [r["decided"] for r in ctx["rounds"] if r["decided"]],
-               default=None)   # 회사가 마지막으로 낸 정책·고배당·배당결정 공시
+    news = max([p["date"] for p in pol.values() if p["kind"] in ("dps", "cash", "payout", "return", "budget") and p.get("lo") is not None]
+               + [r["decided"] for r in ctx["rounds"] if r["decided"]],
+               default=None)   # 회사가 마지막으로 낸 그 사업연도 배당 숫자 정책 줄·배당결정 공시(고배당 지정·금액 없는 공시는 컨센을 낡게 만들지 않음)
     p, p_txt = paid(ctx, fy)
     fin = [x for f in sorted(ctx["years"]) if f < fy and (x := final_of(ctx, f))]
-    h = {f: annual_dps(ctx, f) / share_factor(ctx["splits"], quarter_end(f, 4, ctx["acc"]), quarter_end(fy, 4, ctx["acc"])) for f in range(fy - 6, fy)}
+    h = {f: (annual_dps(ctx, f) - sum(int(r["dps"]) for r in ctx["rounds"] if r["fy"] == f and r["special"] and r["dps"]))
+            / share_factor(ctx["splits"], quarter_end(f, 4, ctx["acc"]), quarter_end(fy, 4, ctx["acc"])) for f in range(fy - 6, fy)}   # 특별배당 뺀 정규 연간 DPS
     ni_by = {f: owner_ni(ctx, f)[0] for f in range(fy - 6, fy)}
     last3, before = [h[y] for y in range(fy - 3, fy)], [h[y] for y in range(fy - 4, fy - 1)]
     up = [y for y in range(fy - 5, fy) if (ni_by.get(y) or 0) > 0 and (ni_by.get(y - 1) or 0) > 0 and ni_by[y] > LINK_UP * ni_by[y - 1]]
     habit = ({"method": "불규칙"} if not all(h[y] for y in range(fy - 4, fy)) else {"method": "고정"} if max(last3) <= min(last3) * FIXED_BAND
              else {"method": "이익 연동"} if len(up) >= LINK_TIMES and sum(h[y] > h[y - 1] for y in up) >= LINK_SHARE * len(up)
-             else {"method": "누진", "k": 1 + statistics.median(b / a - 1 for a, b in zip(before, last3)) / 2,
+             else {"method": "누진", "growth": statistics.median(b / a - 1 for a, b in zip(before, last3)),
                    "why": f"최근 3년 연간 {' → '.join(f'{v:,.0f}' for v in [h[fy - 4]] + last3)}원"}
              if all(b >= a for a, b in zip(before, last3)) and sum(b > a for a, b in zip(before, last3)) >= STEP_TIMES else {"method": "유지"})
     return {"fy": fy, "pol": pol, "now": now, "payouts": payouts, "pays": list(payouts.values()), "ni_by": ni_by, "habit": habit,
@@ -289,8 +283,11 @@ def for_amount(ctx, t, fy, rec, today, year):
     started = bool(now_reg) and not any(r["fy"] == fy - 1 and r["type"] != "결산배당" and r["dps"] for r in rounds)
     done = max((r["q"] for r in rounds if r["fy"] == fy and r["dps"]), default=0)
     v = {**year, "t": t, "debt": debt, "sep_eps": sep / sh if sep and sep > 0 and sh else 0, "sep_txt": sep_txt, "ni": ni, "ni_txt": ni_txt,
-         "prev_adj": last_annual(ctx, fy, rec), "last_adj": last_adj, "reg_now": reg_now, "reg_last": reg_last, "started": started,
-         "left": max(len({r["q"] for r in rounds if r["fy"] == fy - 1 and r["dps"] and r["q"] > done}), 1),
+         "prev_adj": last_annual(ctx, fy, rec), "last_adj": last_adj,
+         "last_special": any(r["fy"] == fy - 1 and r["type"] == "결산배당" and r["special"] for r in rounds), "reg_now": reg_now, "reg_last": reg_last, "started": started,
+         "left": max(len({q for q in {r["q"] for r in rounds if r["fy"] == fy - 1 and r["dps"]} | {4}
+                          | ({1, 2, 3} if any(r["fy"] == fy and r["q"] == 1 and r["dps"] and r["type"] != "결산배당" for r in rounds) else set())
+                          if q > done}), 1),   # 남은 회차 = 작년 회차 + 올해 1분기부터 시작한 분기배당(2·3분기) 중 아직 안 정한 것
          "last_dps": next((int(r["dps"]) for r in reversed(rounds) if r["dps"]), 0), "shares": sh,
          "q_next": next((int(r["dps"]) / r["adj"] for r in reversed(regular) if r["type"] != "결산배당"), 0),   # 남은 분기·중간 예상 = 직전 분기·중간 정규 금액 유지
          "policy": {k: {**r, "adj": share_factor(ctx["splits"], r["date"], rec), **year["now"].get(k, {})} for k, r in pol.items()},

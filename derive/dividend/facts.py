@@ -275,9 +275,6 @@ def contexts():
         c["splits"] = [x for x in c["splits"] if not (max(x["factor"], 1 / x["factor"]) >= 2 and (b := [n for d, n in seen_n if d < x["effective"]])
                                                       and (a := [n for d, n in seen_n if d > x["effective"]])
                                                       and (a[0] / b[-1]) ** (1 if x["factor"] > 1 else -1) < max(x["factor"], 1 / x["factor"]) ** 0.5)]   # 분할·병합 뒤 주식 수가 안 바뀌었으면 실행 안 됨(철회)
-        for r in c["rounds"]:
-            if not r["dps"] and r["total"] and (n := [n for d, n in seen_n if d <= r["record"]]):   # 주당 칸이 빈 배당결정(감액배당 등) — 총액 ÷ 주식 수
-                r["dps"] = str(round(r["total"] / n[-1]))
         out.append({**c, "filed_since": since,
                     "cons": [{**x, "date": to_date(x["date"])} for x in cons.get(s, [])],
                     "years": {fy: {"dps": r["dps"] or 0, **{k: r[k] for k in ("payout", "total") if r[k] is not None}} for fy, r in ys.items()},
