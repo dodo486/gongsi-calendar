@@ -166,31 +166,32 @@ def policy_levels(x, view):
                 rate = (p["lo"] + p["hi"]) / 2 if p["hi"] else p["lo"]
                 base, base_txt, ni_item = ((x["sep_eps"], f"{x['sep_txt']} ÷ {sh / 1e8:,.2f}억주", "올해 별도 순이익")
                                            if x["sep_eps"] and (p["base"] == "별도" or p["base"] == "조정" and eps <= 0) else (eps, x["eps_txt"], "올해 지배순이익"))
-                k = 1 if kind == "payout" else share
+                guessed = kind == "return" and share is None and INTERPRET["현금 몫"][view]   # 현금 몫을 모름 — 공격 해석은 전부 현금
+                k = 1 if kind == "payout" or guessed else share
                 name = "목표 배당성향" if kind == "payout" else "총주주환원율"
                 if base <= 0:
                     skip(p, "올해 순이익이 0 이하", False)
                 elif k is None:
-                    skip(p, "총환원 중 현금 몫을 모름")
+                    skip(p, "총환원 중 현금 몫을 모름 — 공격 해석에서 전부 현금")
                 elif rate / 100 * base * k > cap:
                     skip(p, f"순이익 × 비율이 작년·컨센 DPS의 {SPECIAL_MULT}배를 넘어 일회성 이익으로 보고 뺌", False)
                 else:
                     value = rate / 100 * base * k
                     out.append({"role": "level", "pol": p, "value": value, "floor": kind == "payout" and p["hi"] is None,
                                 "uses": [ni_item] + ([] if kind == "payout" else ["현금 몫(총환원 중 배당)"]),
-                                "rules": unsure + (["조정 이익"] if p["base"] == "조정" else []),
+                                "rules": unsure + (["조정 이익"] if p["base"] == "조정" else []) + (["현금 몫"] if guessed else []),
                                 "why": f"{src(p)} {name} {rate:g}%{more(p)} × 주당 {base:,.0f}원({base_txt}"
                                        + (", 조정 이익을 순이익으로)" if p["base"] == "조정" else ")")
-                                       + ("" if kind == "payout" else f" × 현금 {share:.0%}({share_txt})"),
-                                "steps": [f"{name} {rate:g}%{more(p)} × 주당 순이익 {base:,.0f}원" + ("" if kind == "payout" else f" × 현금 몫 {share:.0%}")
+                                       + ("" if kind == "payout" else " × 전부 현금(현금 몫 모름)" if guessed else f" × 현금 {share:.0%}({share_txt})"),
+                                "steps": [f"{name} {rate:g}%{more(p)} × 주당 순이익 {base:,.0f}원" + ("" if kind == "payout" else " (전부 현금으로 봄)" if guessed else f" × 현금 몫 {share:.0%}")
                                           + f" = 연간 {value:,.0f}원"]})
         elif kind == "budget":
             if same_plan(p):
                 skip(p, "같은 계획에서 현금배당 총액을 따로 밝혀 그 금액을 씀", False)
-            elif share is None or not sh:
-                skip(p, "총환원 중 현금 몫을 모름")
+            elif not sh or share is None and not INTERPRET["현금 몫"][view]:
+                skip(p, "총환원 중 현금 몫을 모름 — 공격 해석에서 전부 현금" if sh else "주식 수를 모름")
             else:
-                loose = x["share_src"] != p["src"]   # 현금 비율을 이 공시가 안 밝힘(과거 비율·다른 공시)
+                loose = share is None or x["share_src"] != p["src"]   # 현금 비율을 이 공시가 안 밝힘(과거 비율·다른 공시·모름)
                 late = p.get("now", 1) < 1   # 자회사 배당수입 중 아직 안 들어온 몫이 있음
                 now = 1 if INTERPRET["배당수입 시점"][view] else p.get("now", 1)
                 cash = loose and INTERPRET["현금 몫"][view]
@@ -330,8 +331,11 @@ class Shelf(dict):
         return super().get(k, default)
 
 def this_round(x, c, key="value"):
-    """연간 값 → 이번 회차 금액(회차 나누기). 연간이면 올해 이미 정한 배당을 빼고 남은 회차 수로 나눔(이미 정한 배당을 빼는 유일한 곳)"""
-    return c[key] if c["per"] == "회차" else (c[key] - x["paid"]) / x["left"]
+    """연간 값 → 이번 회차 금액(회차 나누기, 이미 정한 배당을 빼는 유일한 곳). 결산 = 연간 − 올해 이미 정한 배당 − 남은 분기·중간 예상(직전 분기·중간 금액 유지),
+    분기·중간 = (연간 − 이미 정한 배당) ÷ 남은 회차 수"""
+    if c["per"] == "회차":
+        return c[key]
+    return c[key] - x["paid"] - (x["left"] - 1) * x["q_next"] if x["t"] == "결산배당" else (c[key] - x["paid"]) / x["left"]
 
 def estimate(x):
     """금액 하나 + 범위 + 표시 둘(특별배당 가능성 — 결산에서 특별배당 이력과 올해 이익 튐이 같이 켜지면, 특별 몫 금액은 과거 검증에서 오차를 키워 더하지 않음 ·
@@ -396,7 +400,8 @@ def estimate(x):
     cands = {k: {"signal": k, "name": NAMES[k], "value": fit(v, (got[k] or {}).get("floor")) if k not in REFERENCE else max(v, 0), "basis": got[k]["basis"],
                  "grade": "참고" if k in REFERENCE else "시장" if k == "consensus_left" else "회사" if k == "stated" and told else "우리 계산"}
              for k, v in raws.items() if k not in REFERENCE and v > 0 or k in REFERENCE}
-    paid_txt = (f" − 올해 이미 정한 배당 {x['paid']:,.0f}원" if x["paid"] else "") + (f" ÷ 남은 {x['left']}회" if x["left"] > 1 else "")
+    paid_txt = (f" − 올해 이미 정한 배당 {x['paid']:,.0f}원" if x["paid"] else "") + ("" if x["left"] == 1 else f" ÷ 남은 {x['left']}회" if not final
+                                                                               else f" − 남은 분기·중간 {x['left'] - 1}회 × {x['q_next']:,.0f}원(직전 금액 유지)")
     def steps(c, key, raw, final):
         """신호 계산 줄 + 이번 회차로(연간이면 이미 정한 배당 빼기) + 단위·바닥 맞춤 — 엑셀 메모"""
         return ([f"연간 {c[key]:,.0f}원{paid_txt} = {raw:,}원"] if c["per"] == "연간" and paid_txt else []) \

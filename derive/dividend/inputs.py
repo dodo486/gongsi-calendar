@@ -292,6 +292,7 @@ def for_amount(ctx, t, fy, rec, today, year):
          "prev_adj": last_annual(ctx, fy, rec), "last_adj": last_adj, "reg_now": reg_now, "reg_last": reg_last, "started": started,
          "left": max(len({r["q"] for r in rounds if r["fy"] == fy - 1 and r["dps"] and r["q"] > done}), 1),
          "last_dps": next((int(r["dps"]) for r in reversed(rounds) if r["dps"]), 0), "shares": sh,
+         "q_next": next((int(r["dps"]) / r["adj"] for r in reversed(regular) if r["type"] != "결산배당"), 0),   # 남은 분기·중간 예상 = 직전 분기·중간 정규 금액 유지
          "policy": {k: {**r, "adj": share_factor(ctx["splits"], r["date"], rec), **year["now"].get(k, {})} for k, r in pol.items()},
          "spread": spread}
     fixed = {item: val for (f, item), val in ctx["overrides"].items() if f == fy}
