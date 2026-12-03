@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """실적 공시 원문 파서 (접속 없음) — 잠정실적(공정공시)·매출액또는손익구조변경.
-facts = 실적 사실 [기준(연결·별도), 기간 시작, 기간 끝, 항목, 억원] — 두 공시가 같은 모양으로 냄"""
+facts = 실적 사실 [기준(연결·별도), 기간 시작, 기간 끝, 항목, 억원] — 두 공시가 같은 모양으로 냄. 기간 날짜가 없는 옛 서식은 [기준, 분기 라벨(2024.4Q), 분기 수, 항목, 억원]"""
 import re
 from core.fmt import num
 
@@ -45,16 +45,16 @@ def parse_actual(t):
     nm = re.search(r"투자판단과\s*관련한\s*중요사항\s*[-:.\s]*(.+)$", t)
     notes = (nm.group(1).strip()[:400] if nm else "")
     basis = "연결" if re.search(r"연결\s*실적\s*내용", t) else "별도"
-    spans = {"당해실적": re.search("당기실적" + PERIOD, t), "누계실적": re.search("당기누계실적" + PERIOD, t)}
-    cells = {name: re.search(name + r"\s*당해실적\s+(\S+)(?:(?:\s+\S+){6}\s*누계실적\s+(\S+))?", t) for name in NI_ITEMS}
+    spans = [(p.group(1), p.group(2)) if (p := re.search(head + PERIOD, t)) else label and (label, n) for head, n in (("당기실적", 1), ("당기누계실적", int(label[-2:-1] or 0)))]   # 기간 날짜, 옛 서식(날짜 없음)은 (분기 라벨, 분기 수)
+    cells = {name: re.search(name + r"\s*당해실적\s+(\S+)(?:(?:\s+\S+){4,6}?\s+누계실적\s+(\S+))?", t) for name in NI_ITEMS}   # 옛 서식은 흑자전환 칸이 없어 당해·누계 사이 4칸
     out = {"label": label,
            "sales": fmt(rs["cur"] if rs else None),
            "op": fmt(ro["cur"] if ro else None),
            "np": fmt(rn["cur"] if rn else None),
            "growth": {"sales": rs, "op": ro, "np": rn},
            "notes": notes,
-           "facts": [[basis, p[1], p[2], item, num(v) * mul] for name, item in NI_ITEMS.items() if (m := cells[name])
-                     for p, v in zip(spans.values(), m.groups()) if p and num(v) is not None]}
+           "facts": [[basis, *p, item, num(v) * mul] for name, item in NI_ITEMS.items() if (m := cells[name])
+                     for p, v in zip(spans, m.groups()) if p and num(v) is not None]}
     return out
 
 def parse_pnl(t):

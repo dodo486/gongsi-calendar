@@ -262,8 +262,7 @@ def contexts():
     for kind, name in RESULT_KINDS.items():
         for e in store.load(kind).values():
             if e["code"] in stocks:
-                filed.setdefault(e["code"], []).extend({"basis": basis, "start": to_date(a), "end": to_date(b), "item": item, "v": v, "known": to_date(e["rcept_dt"]),
-                                                        "src": f"{name} {iso(e['rcept_dt'])}"} for basis, a, b, item, v in e.get("facts", []))
+                filed.setdefault(e["code"], []).append((name, e))
     since = to_date(min((e["rcept_dt"] for e in store.load("decision").values()), default="99991231"))
     sq, rates = store.load("spread_quotes"), store.load("rates")
     spreads, day = {}, max(sq, default=None)   # 종목: {스프레드 코드: 가장 최근 날의 시세 + 그날까지 고시된 금리} — ingest/feeds/spread·rate
@@ -282,7 +281,10 @@ def contexts():
         c["splits"] = [x for x in c["splits"] if not (max(x["factor"], 1 / x["factor"]) >= 2 and (b := [n for d, n in seen_n if d < x["effective"]])
                                                       and (a := [n for d, n in seen_n if d > x["effective"]])
                                                       and (a[0] / b[-1]) ** (1 if x["factor"] > 1 else -1) < max(x["factor"], 1 / x["factor"]) ** 0.5)]   # 분할·병합 뒤 주식 수가 안 바뀌었으면 실행 안 됨(철회)
-        results = filed.get(s, []) + [   # 실현 순이익 사실(억원) — 공시 · 네이버 실적 칸(기간 끝 달 YYYY/MM, 알게 된 날 = 처음 본 날) · KIND 연간 배당 역산(정기주총 뒤)
+        span = lambda a, b: (to_date(a), to_date(b)) if isinstance(b, str) else (quarter_end(int(a[:4]), int(a[5]) - b, c["acc"]) + DAY, quarter_end(int(a[:4]), int(a[5]), c["acc"]))   # 공시 기간 — 날짜, 옛 서식은 (분기 라벨, 분기 수)
+        results = [   # 실현 순이익 사실(억원) — 공시 · 네이버 실적 칸(기간 끝 달 YYYY/MM, 알게 된 날 = 처음 본 날) · KIND 연간 배당 역산(정기주총 뒤)
+            {"basis": basis, **dict(zip(("start", "end"), span(a, b))), "item": item, "v": v, "known": to_date(e["rcept_dt"]), "src": f"{name} {iso(e['rcept_dt'])}"}
+            for name, e in filed.get(s, []) for basis, a, b, item, v in e.get("facts", [])] + [
             {"basis": basis, "start": quarter_end(int(ym[:4]), 4 - PERIOD_QUARTERS[freq], int(ym[5:])) + DAY, "end": quarter_end(int(ym[:4]), 4, int(ym[5:])),
              "item": OWN_ITEMS[basis][0], "v": r["v"][NI_ITEM[basis]], "known": to_date(r["seen"]), "src": "네이버 실적"}
             for k, r in nfin.get(s, {}).items() if k.count("|") == 2 and not r["est"] for basis, freq, ym in [k.split("|")] if NI_ITEM[basis] in r["v"]] + [

@@ -137,8 +137,14 @@ def has_body(report_nm):
     """[첨부정정]은 첨부만 고친 공시 — 본문이 없어 doc_text 가 늘 실패하고, 읽을 새 내용도 없다"""
     return "[첨부정정]" not in (report_nm or "")
 
+DOC_GAP = 1.0             # 원문 요청 사이 최소 간격(초) — 몰아 받으면 DART 가 IP 를 막는다
+_doc_lock, _doc_last = threading.Lock(), [0.0]
+
 def doc_text(rcept_no):
     """공시 원문 평문. OpenDART 원문 API, 그쪽이 막히면(IP 차단 등) DART 웹 뷰어 — 웹 뷰어는 목차 없는 한 장짜리 공시만(정기보고서는 첫 장만 와서 다음에 다시)"""
+    with _doc_lock:
+        time.sleep(max(0.0, _doc_last[0] + DOC_GAP - time.time()))
+        _doc_last[0] = time.time()
     try:
         url = f"https://opendart.fss.or.kr/api/document.xml?crtfc_key={KEY}&rcept_no={rcept_no}"
         with urllib.request.urlopen(url, timeout=30) as r:

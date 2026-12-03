@@ -49,7 +49,7 @@ DOCS = [
     Doc("return_plan", ("I",), 800, _own("수시공시의무관련사항"), dv.parse_return, 8),
     Doc("stock_div", ("I",), 800, _own("주식배당결정"), dv.parse_stock_div),
     Doc("exdiv", ("I",), 800, lambda c, r: _own("배당락", "권배락")(c), dv.parse_exdiv),
-    Doc("prelim", ("I",), 800, _own("영업(잠정)실적"), er.parse_actual),
+    Doc("prelim", ("I",), 800, _own("영업(잠정)실적"), er.parse_actual, 2),
     Doc("pnl_change", ("I",), 800, _own("손익구조"), er.parse_pnl),
     Doc("earn_notice", ("I",), 45, _has("결산실적공시예고"), es.parse_sched),
     Doc("ir", ("I",), 14, _has("기업설명회"), es.parse_ir),
