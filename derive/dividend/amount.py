@@ -46,28 +46,17 @@ def split_txt(adj):
     return f" · 그 뒤 {'분할' if adj > 1 else '병합'} 1주→{adj:g}주 보정" if adj != 1 else ""
 
 def history(x):
-    """회사 배당 이력 — 직전 같은 배당 반복에 이력 방식(재료 habit, inputs.METHODS)의 올해 배율을 곱함(결산만). 결산은 작년 결산(올해 분기·중간을 시작했거나
-    작년 결산 몫을 모르면 작년 연간), 분기·중간은 직전 같은 종류 정규 회차. 분할·병합은 예상 기준일 주식 기준.
-    2배 넘게 뛴 회차도 건너뛰지 않음 — 6년 이력에서 그런 해 40번 중 26번은 다음 해도 유지(실제 인상), 뛴 금액 반복이 오차 37% vs 63%.
-    작년 결산 몫을 모를 때 작년 연간 반복(재개·첫 회차 오차 중앙 31.7→28.5%, 추정 연구 실험 1-g)"""
+    """회사 배당 이력 — 분기·중간은 직전 같은 종류 정규 회차 반복(남은 분기 예상 q_next 와 같은 규칙). 결산은 연간 먼저: 작년 정규 연간 DPS(특별배당 뺌,
+    예상 기준일 주식 기준)에 이력 방식(재료 habit)의 올해 배율을 곱한 연간 값 — 이번 회차 몫은 this_round(연간 − 올해 이미 정한 배당 − 남은 분기·중간)라
+    올해 분기배당을 시작·전환하거나 중간배당을 바꾼 해도 같은 식. last = 작년 같은 회차 금액(판단부가 단위를 맞출 때)"""
     fy, r = x["fy"], x["reg_last"]
     if x["t"] != "결산배당":
         return r and {"value": int(r["dps"]) / r["adj"], "per": "회차", "last": round(int(r["dps"]) / r["adj"]),
                       "basis": f"직전 회차({r['fy']} Q{r['q']}) {int(r['dps']):,}원 반복" + split_txt(r["adj"])}
-    if x["started"]:
-        q, annual = x["reg_now"], {"value": x["prev_adj"], "per": "연간", "basis": f"올해 {x['reg_now']['type']} 시작 — 작년 연간 {x['prev_adj']:,.0f}원"}
-        base = annual if round(this_round(x, annual)) > int(q["dps"]) else {"value": int(q["dps"]), "per": "회차", "basis": f"올해 {q['type']} 시작 — 올해 Q{q['q']} {int(q['dps']):,}원 반복"}
-    elif x["last_special"] and x["reg_last"]:
-        r = x["reg_last"]
-        base = {"value": int(r["dps"]) / r["adj"], "per": "회차",
-                "basis": f"작년({fy - 1}) 결산은 특별배당 — 직전 정규 결산({r['fy']}) {int(r['dps']):,}원 반복" + split_txt(r["adj"])}
-    elif x["last_final"] is None:
-        base = x["prev_adj"] and {"value": x["prev_adj"], "per": "연간", "basis": f"작년({fy - 1}) 결산 몫 모름 — 작년 연간 {x['prev_adj']:,.0f}원 반복"}
-    else:
-        base = x["last_final"] and {"value": x["last_final"] / x["last_adj"], "per": "회차",
-                                    "basis": f"작년({fy - 1}) 결산 {x['last_final']:,}원 반복" + split_txt(x["last_adj"])}
-    if not base:
-        return base
+    if not x["prev_adj"]:
+        return None
+    base = {"value": x["prev_adj"], "per": "연간", "last": round(x["last_final"] / x["last_adj"]) if x["last_final"] else 0,
+            "basis": f"작년({fy - 1}) 정규 연간 {x['prev_adj']:,.0f}원"}
     method, why = x["habit"]["method"], x["habit"].get("why", "")
     k = 1 + STEP_PASS * x["habit"]["growth"] if method == "누진" else 1   # 이력 방식 배율은 여기 한 곳
     if method == "이익 연동":
@@ -75,7 +64,7 @@ def history(x):
         g = x["ni"] / prev - 1 if (x["ni"] or 0) > 0 and prev > 0 else 0
         k = 1 + LINK_PASS * min(max(g, 0), LINK_CAP)
         why = f"올해 지배순이익 {g:+.0%}(작년 {prev / 1e8:,.0f}억 → {x['ni'] / 1e8:,.0f}억)" if g else "올해 이익이 안 늘어"
-    return {**base, "value": base["value"] * k, "method": method, "last": round(this_round(x, base)),   # last = 직전 금액(이번 회차) — 판단부가 단위를 맞출 때
+    return {**base, "value": base["value"] * k, "method": method,
             "basis": f"[{method}] " + base["basis"] + (f" × {k:.2f}배({why})" if k != 1 else f" ({why})" if why else "")}
 
 def consensus_left(x):
@@ -134,34 +123,34 @@ def policy_levels(x, view):
     shares = f"주식 수 {sh / 1e8:,.2f}억주" if sh else ""
     skip = lambda p, why, open=True: out.append({"role": "skip", "pol": p, "why": why, "open": open})   # open = 리서치로 풀 수 있는(풀어야 하는) 안 씀
     rest = (x["left"] - 1) * x["q_next"]   # 결산 전 남은 분기·중간 예상
-    to_annual = {"연간": 0, "결산": x["paid"] + rest}   # 결산 금액 + 올해 이미 정한 배당 + 남은 분기·중간 = 연간(this_round 의 거꾸로)
-    paid_use = {"연간": [], "결산": ["올해 이미 정한 배당"]}
-    plus = {"연간": lambda v: "", "결산": lambda v: (f" + 올해 이미 정한 배당 {x['paid']:,.0f}원" if x["paid"] else "") + (f" + 남은 분기·중간 {rest:,.0f}원" if rest else "")
-            + (f" = 연간 {v:,.0f}원" if x["paid"] or rest else "")}
+    annual = {"연간": (lambda v: v, "", []),
+              "결산": (lambda v: v + x["paid"] + rest, (f" + 올해 이미 정한 배당 {x['paid']:,.0f}원" if x["paid"] else "") + (f" + 남은 분기·중간 {rest:,.0f}원" if rest else ""),
+                       ["올해 이미 정한 배당"]),
+              "분기": (lambda v: v * x["per_year"], f" × 연 {x['per_year']}회", [])}   # 정책 칸(slot) 금액 → 연간 금액(this_round 의 거꾸로) — (식, 계산 줄, 쓴 재료). 중간 칸은 연간으로 못 바꿈
+    told = lambda slot, v: annual[slot][1] + (f" = 연간 {annual[slot][0](v):,.0f}원" if annual[slot][1] else "")
     for key, p in x["policy"].items():
         kind, slot, _ = key
         if key not in pol:
             skip(p, "회사가 목표·검토로만 밝힘 — 공격 해석에서만 씀")
             continue
+        if slot not in annual:
+            skip(p, f"{slot} 회차 금액 — 연간으로 못 바꿔 결산 계산에 안 씀", False)
+            continue
+        to_year, _, paid_use = annual[slot]
         unsure = ["확정 안 된 정책"] if p.get("strength") in UNSURE else []
-        if kind == "dps" and slot == "결산" and p["hi"] and p.get("strength", "확정") == "확정":
-            out.append({"role": "exact", "pol": p, "value": p["hi"], "per": "회차", "floor": False, "why": f"{src(p)} 결산 주당 {p['hi']:,.0f}원",
-                        "steps": [f"회사가 결산 주당 {p['hi']:,.0f}원으로 못 박음"]})
-        elif kind == "dps" and slot == "연간" and p["hi"] and p.get("strength", "확정") == "확정":
-            out.append({"role": "exact", "pol": p, "value": p["hi"], "per": "연간", "floor": False, "why": f"{src(p)} {x['fy']}년 주당 {p['hi']:,.0f}원",
-                        "steps": [f"회사가 {x['fy']}년 연간 주당 {p['hi']:,.0f}원으로 못 박음"]})
-        elif kind == "dps" and slot in to_annual and p["lo"]:
-            v = p["lo"] + to_annual[slot]
-            out.append({"role": "level", "pol": p, "value": v, "floor": True, "rules": unsure, "why": f"{src(p)} {slot} 주당 {p['lo']:,.0f}원{more(p)}",
-                        "uses": paid_use[slot], "steps": [f"{slot} 주당 {p['lo']:,.0f}원{more(p)}" + plus[slot](v)]})
-        elif kind == "cash" and slot in to_annual and sh:
-            lo, hi = (p["lo"] or 0) / sh + to_annual[slot], (p["hi"] or math.inf) / sh + to_annual[slot]
-            out.append({"role": "range", "pol": p, "value": (lo, hi), "floor": True, "rules": unsure,
+        if kind == "dps" and p["hi"] and p.get("strength", "확정") == "확정":
+            out.append({"role": "exact", "pol": p, "value": to_year(p["hi"]), "per": "연간", "floor": False, "why": f"{src(p)} {x['fy']}년 {slot} 주당 {p['hi']:,.0f}원",
+                        "uses": paid_use, "steps": [f"회사가 {x['fy']}년 {slot} 주당 {p['hi']:,.0f}원으로 못 박음" + told(slot, p["hi"])]})
+        elif kind == "dps" and p["lo"]:
+            out.append({"role": "level", "pol": p, "value": to_year(p["lo"]), "floor": True, "rules": unsure, "why": f"{src(p)} {slot} 주당 {p['lo']:,.0f}원{more(p)}",
+                        "uses": paid_use, "steps": [f"{slot} 주당 {p['lo']:,.0f}원{more(p)}" + told(slot, p["lo"])]})
+        elif kind == "cash" and sh:
+            lo, hi = (p["lo"] or 0) / sh, (p["hi"] or math.inf) / sh
+            out.append({"role": "range", "pol": p, "value": (to_year(lo), to_year(hi)), "floor": True, "rules": unsure,
                         "why": f"{src(p)} {x['fy']} {slot} 현금배당 총액 {(p['lo'] or 0) / 1e8:,.0f}억~" + (f"{p['hi'] / 1e8:,.0f}억" if p["hi"] else "") + f" ÷ {sh / 1e8:,.2f}억주",
-                        "uses": ["주식 수"] + paid_use[slot], "steps": [f"{slot} 현금배당 총액 {won(p['lo']) if p['lo'] else ''}~{won(p['hi']) if p['hi'] else ''} ÷ {shares} = "
-                                  + (f"{lo - to_annual[slot]:,.0f}원" if p["lo"] else "") + "~" + (f"{hi - to_annual[slot]:,.0f}원" if p["hi"] else "")
-                                  + (f" + 올해 이미 정한 배당 {x['paid']:,.0f}원 = 연간 " + (f"{lo:,.0f}원" if p["lo"] else "") + "~" + (f"{hi:,.0f}원" if p["hi"] else "")
-                                     if to_annual[slot] else "")]})
+                        "uses": ["주식 수"] + paid_use, "steps": [f"{slot} 현금배당 총액 {won(p['lo']) if p['lo'] else ''}~{won(p['hi']) if p['hi'] else ''} ÷ {shares} = "
+                                                                + (f"{lo:,.0f}원" if p["lo"] else "") + "~" + (f"{hi:,.0f}원" if p["hi"] else "")
+                                                                + (told(slot, lo) if p["lo"] else "")]})
         elif kind in ("payout", "return"):
             if kind == "return" and same_plan(p):
                 skip(p, "같은 계획에서 현금배당 총액을 따로 밝혀 그 금액을 씀", False)
@@ -182,14 +171,14 @@ def policy_levels(x, view):
                     skip(p, f"순이익 × 비율이 작년·컨센 DPS의 {SPECIAL_MULT}배를 넘어 일회성 이익으로 보고 뺌", False)
                 else:
                     value = rate / 100 * base * k
-                    out.append({"role": "level", "pol": p, "value": value, "floor": kind == "payout" and p["hi"] is None,
-                                "uses": [ni_item] + ([] if kind == "payout" else ["현금 몫(총환원 중 배당)"]),
+                    out.append({"role": "level", "pol": p, "value": to_year(value), "floor": kind == "payout" and p["hi"] is None,
+                                "uses": [ni_item] + ([] if kind == "payout" else ["현금 몫(총환원 중 배당)"]) + paid_use,
                                 "rules": unsure + (["조정 이익"] if p["base"] == "조정" else []) + (["현금 몫"] if guessed else []),
                                 "why": f"{src(p)} {name} {rate:g}%{more(p)} × 주당 {base:,.0f}원({base_txt}"
                                        + (", 조정 이익을 순이익으로)" if p["base"] == "조정" else ")")
                                        + ("" if kind == "payout" else " × 전부 현금(현금 몫 모름)" if guessed else f" × 현금 {share:.0%}({share_txt})"),
-                                "steps": [f"{name} {rate:g}%{more(p)} × 주당 순이익 {base:,.0f}원" + ("" if kind == "payout" else " (전부 현금으로 봄)" if guessed else f" × 현금 몫 {share:.0%}")
-                                          + f" = 연간 {value:,.0f}원"]})
+                                "steps": [f"{slot} {name} {rate:g}%{more(p)} × 주당 순이익 {base:,.0f}원" + ("" if kind == "payout" else " (전부 현금으로 봄)" if guessed else f" × 현금 몫 {share:.0%}")
+                                          + f" = {value:,.0f}원" + told(slot, value)]})
         elif kind == "budget":
             if same_plan(p):
                 skip(p, "같은 계획에서 현금배당 총액을 따로 밝혀 그 금액을 씀", False)
@@ -201,18 +190,18 @@ def policy_levels(x, view):
                 now = 1 if INTERPRET["배당수입 시점"][view] else p.get("now", 1)
                 cash = loose and INTERPRET["현금 몫"][view]
                 value = p["lo"] * now * (1 if cash else share) / sh
-                out.append({"role": "level", "pol": p, "value": value, "floor": False, "uses": ["주식 수", "현금 몫(총환원 중 배당)"],
+                out.append({"role": "level", "pol": p, "value": to_year(value), "floor": False, "uses": ["주식 수", "현금 몫(총환원 중 배당)"] + paid_use,
                             "rules": unsure + [r for r, on in (("배당수입 시점", late), ("현금 몫", loose)) if on],
                             "why": f"{src(p)} 총주주환원 {p['lo'] / 1e8:,.0f}억원{more(p)}" + (f" × 올해 들어온 몫 {now:.0%}({p['now_txt']})" if now < 1 else " 전부 이번에" if late else "")
                                    + (" 전부 현금" if cash else f" × 현금 {share:.0%}({share_txt})") + f" ÷ {sh / 1e8:,.2f}억주",
                             "steps": [f"총주주환원 {won(p['lo'])}{more(p)}" + (f" × 올해 들어온 몫 {now:.0%}" if now < 1 else "")
-                                      + (" (전부 현금으로 봄)" if cash else f" × 현금 몫 {share:.0%}") + f" ÷ {shares} = 연간 {value:,.0f}원"]})
+                                      + (" (전부 현금으로 봄)" if cash else f" × 현금 몫 {share:.0%}") + f" ÷ {shares} = {value:,.0f}원" + told(slot, value)]})
         elif kind == "buyback":
             skip(p, "자사주 매입 — 배당 아님")
         elif kind == "high_div":
             skip(p, "고배당기업 해당 여부 공시 — 금액 아님", False)
         else:
-            skip(p, f"{slot} 회차 금액 — 결산 계산에 안 씀" if slot != "연간" else "결산 금액 계산에 안 쓰는 종류")
+            skip(p, "결산 금액 계산에 안 쓰는 종류")
     return out
 
 def stated(x):

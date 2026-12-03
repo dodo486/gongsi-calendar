@@ -12,7 +12,7 @@ from core.paths import load_json, DIV_POLICY_PATH, DIV_CHECKED_PATH, DART_VIEW
 from core.krx_cal import to_date, iso, t_minus
 from core.expiries import expiry_of
 from derive.dividend import facts
-from derive.dividend.facts import (GROUP, SEASON_DAYS, TREASURY_FROM, share_factor, paid, annual_dps, dps_of, last_annual, shares, cons_of, owner_ni, net_income,
+from derive.dividend.facts import (GROUP, SEASON_DAYS, TREASURY_FROM, share_factor, paid, annual_dps, regular_dps, dps_of, last_annual, quarter_owner, shares, cons_of, owner_ni, net_income,
                                    debt_ratio, nf, quarter_end, said_bases, _base, policy_sig, fact_of, policy_text, spiked)
 
 CASH_SHARE_YEARS = 3   # 총환원 중 현금배당 비율 = 최근 이만큼 사업연도 KIND 총배당금액 ÷ (총배당금액 + 자사주 취득 금액)
@@ -234,8 +234,7 @@ def for_year(ctx, fy, today):
                default=None)   # 회사가 마지막으로 낸 그 사업연도 배당 숫자 정책 줄·배당결정 공시(고배당 지정·금액 없는 공시는 컨센을 낡게 만들지 않음)
     p, p_txt = paid(ctx, fy)
     fin = [x for f in sorted(ctx["years"]) if f < fy and (x := dps_of(ctx, f, 4))]
-    h = {f: (annual_dps(ctx, f) - sum(int(r["dps"]) for r in ctx["rounds"] if r["fy"] == f and r["special"] and r["dps"]))
-            / share_factor(ctx["splits"], quarter_end(f, 4, ctx["acc"]), quarter_end(fy, 4, ctx["acc"])) for f in range(fy - 6, fy)}   # 특별배당 뺀 정규 연간 DPS
+    h = {f: regular_dps(ctx, f) / share_factor(ctx["splits"], quarter_end(f, 4, ctx["acc"]), quarter_end(fy, 4, ctx["acc"])) for f in range(fy - 6, fy)}
     ni_by = {f: owner_ni(ctx, f)[0] for f in range(fy - 6, fy)}
     last3, before = [h[y] for y in range(fy - 3, fy)], [h[y] for y in range(fy - 4, fy - 1)]
     up = [y for y in range(fy - 5, fy) if (ni_by.get(y) or 0) > 0 and (ni_by.get(y - 1) or 0) > 0 and ni_by[y] > LINK_UP * ni_by[y - 1]]
@@ -249,7 +248,7 @@ def for_year(ctx, fy, today):
             "cons_day": to_date(cons["기준일"]) if cons.get("기준일") else None, "cons_dps": c_dps,
             "cons_news": news if c_dps and news and news > c_dps["date"] else None, "cons_q": [x for x in ctx["cons"] if "quarter" in x],
             "share": share, "share_txt": share_txt, "share_src": share_src,
-            "last_final": dps_of(ctx, fy - 1, 4), "paid": p or 0, "paid_known": p is not None, "paid_txt": p_txt,
+            "last_final": dps_of(ctx, fy - 1, 4), "per_year": len(quarter_owner(ctx["rounds"])[1]) or 1, "paid": p or 0, "paid_known": p is not None, "paid_txt": p_txt,
             "special_seen": any(r["special"] for r in ctx["rounds"]) or any(spiked(fin[:i], y) for i, y in enumerate(fin) if i),
             "evidence": evidence(ctx, fy), "asof": today}
 
@@ -279,11 +278,10 @@ def for_amount(ctx, t, fy, rec, today, year):
     reg_last = next((r for r in reversed(regular) if r["type"] == t), None)
     last_adj = share_factor(ctx["splits"], quarter_end(fy - 1, 4, ctx["acc"]), rec)
     reg_now = max(now_reg, key=lambda r: r["q"], default=None)
-    started = bool(now_reg) and not any(r["fy"] == fy - 1 and r["type"] != "결산배당" and r["dps"] for r in rounds)
     done = max((r["q"] for r in rounds if r["fy"] == fy and r["dps"]), default=0)
     v = {**year, "t": t, "debt": debt, "sep_eps": sep / sh if sep and sep > 0 and sh else 0, "sep_txt": sep_txt, "ni": ni, "ni_txt": ni_txt,
          "prev_adj": last_annual(ctx, fy, rec), "last_adj": last_adj,
-         "last_special": any(r["fy"] == fy - 1 and r["type"] == "결산배당" and r["special"] for r in rounds), "reg_now": reg_now, "reg_last": reg_last, "started": started,
+         "reg_now": reg_now, "reg_last": reg_last,
          "left": max(len({q for q in {r["q"] for r in rounds if r["fy"] == fy - 1 and r["dps"]} | {4}
                           | ({1, 2, 3} if any(r["fy"] == fy and r["q"] == 1 and r["dps"] and r["type"] != "결산배당" for r in rounds) else set())
                           if q > done}), 1),   # 남은 회차 = 작년 회차 + 올해 1분기부터 시작한 분기배당(2·3분기) 중 아직 안 정한 것

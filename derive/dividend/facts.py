@@ -368,9 +368,13 @@ def annual_dps(ctx, fy):
     """사업연도 연간 주당배당금 — KIND 배당정보, 없으면 공시로 다 본 해만 회차 합 (일부만 수집된 해의 합은 틀린 값이라 0)"""
     return ctx["years"].get(fy, {}).get("dps") or (sum(int(r["dps"]) for r in ctx["rounds"] if r["fy"] == fy and r["dps"]) if seen(ctx, fy, 1) else 0)
 
+def regular_dps(ctx, fy):
+    """사업연도 정규 연간 주당배당금 — 연간(annual_dps)에서 특별배당 회차를 뺌"""
+    return annual_dps(ctx, fy) - sum(int(r["dps"]) for r in ctx["rounds"] if r["fy"] == fy and r["special"] and r["dps"])
+
 def last_annual(ctx, fy, rec):
-    """작년 연간 주당배당금을 기준일 rec 주식 기준으로(그 사이 분할·병합 보정)"""
-    return annual_dps(ctx, fy - 1) / share_factor(ctx["splits"], quarter_end(fy - 1, 4, ctx["acc"]), rec)
+    """작년 정규 연간 주당배당금을 기준일 rec 주식 기준으로(그 사이 분할·병합 보정)"""
+    return regular_dps(ctx, fy - 1) / share_factor(ctx["splits"], quarter_end(fy - 1, 4, ctx["acc"]), rec)
 
 def dps_of(ctx, fy, q):
     """사업연도 fy 의 q 분기 배당(주당) — 그 회차 공시, 없으면 결산 몫(4분기)은 KIND 연간 − 그해 분기·중간(공시로 다 본 해만),
