@@ -6,7 +6,7 @@
 2. 정제: 시장 베타를 뺀 일간 수익률이 같은 테마 나머지 평균과 상관 PRUNE 미만이면 그 테마에서 뺀다.
    3종목 미만으로 줄어든 테마는 버린다
 3. 합치기: 테마 지수(정제 멤버 잔차 평균)끼리 평균연결 군집, 상관 MERGE 이상이면 한 묶음
-4. 종목마다 잔차 상관이 가장 높은 묶음 하나에만 넣는다. 3종목 미만 묶음은 버린다
+4. 종목마다 잔차 상관(그 종목을 뺀 묶음 평균과)이 가장 높은 묶음 하나에만 넣는다. 3종목 미만 묶음은 버린다
 묶음 품질 기준(2026-11 측정, 앞 1년으로 묶고 뒤 1년): 묶음 안 잔차 상관 0.25 / 밖 0.00,
 한 묶음 2종목+ +5% 날 덜 오른 멤버의 다음 날 시장 대비 +0.08% (무작위 묶음 -0.04%).
 
@@ -90,11 +90,11 @@ def build_groups():
     for ns in clusters.values():
         ns.sort(key=lambda n: -len(pruned[n]))
         cand[ns[0]] = (ns, sorted({c for n in ns for c in pruned[n]}))
-    gidx = pd.DataFrame({k: resid[m].mean(axis=1) for k, (_, m) in cand.items()})
     owner = {}
     for k, (_, mem) in cand.items():
+        total, count = resid[mem].sum(axis=1), resid[mem].notna().sum(axis=1)
         for c in mem:
-            cr = resid[c].corr(gidx[k], min_periods=60)
+            cr = resid[c].corr((total - resid[c].fillna(0)) / (count - resid[c].notna()), min_periods=60)
             if c not in owner or cr > owner[c][1]:
                 owner[c] = (k, cr)
     members = {}
