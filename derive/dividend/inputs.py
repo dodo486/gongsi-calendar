@@ -12,7 +12,7 @@ from core.paths import load_json, DIV_POLICY_PATH, DIV_CHECKED_PATH, DART_VIEW
 from core.krx_cal import to_date, iso, t_minus
 from core.expiries import expiry_of
 from derive.dividend import facts
-from derive.dividend.facts import (GROUP, SEASON_DAYS, TREASURY_FROM, share_factor, paid, annual_dps, final_of, last_annual, shares, cons_of, owner_ni, net_income,
+from derive.dividend.facts import (GROUP, SEASON_DAYS, TREASURY_FROM, share_factor, paid, annual_dps, dps_of, last_annual, shares, cons_of, owner_ni, net_income,
                                    debt_ratio, nf, quarter_end, said_bases, _base, policy_sig, fact_of, policy_text, spiked)
 
 CASH_SHARE_YEARS = 3   # 총환원 중 현금배당 비율 = 최근 이만큼 사업연도 KIND 총배당금액 ÷ (총배당금액 + 자사주 취득 금액)
@@ -140,7 +140,7 @@ def policy(ctx, fy):
 
 def evidence(ctx, fy):
     """이 사업연도에 결산배당이 있다고 볼 근거(문장) — 작년 결산배당, 회사 정책(배당을 할지 검토 중이면 그렇다고 붙임 — 가능성도 버리지 않음), 연간 컨센 DPS. 없으면 """""
-    last, pol, c = final_of(ctx, fy - 1), policy(ctx, fy), cons_of(ctx, fy, "dps")
+    last, pol, c = dps_of(ctx, fy - 1, 4), policy(ctx, fy), cons_of(ctx, fy, "dps")
     p = max(pol.values(), key=lambda p: p["date"]) if pol else None
     po = ctx["years"].get(fy - 1, {}).get("payout", 0)
     return (f"작년({fy - 1}) 결산배당 {last:,}원" if last else f"작년({fy - 1}) 배당함(연간 {annual_dps(ctx, fy - 1):,.0f}원 · 배당성향 {po:g}%)"
@@ -232,7 +232,7 @@ def for_year(ctx, fy, today):
                + [r["decided"] for r in ctx["rounds"] if r["decided"]],
                default=None)   # 회사가 마지막으로 낸 그 사업연도 배당 숫자 정책 줄·배당결정 공시(고배당 지정·금액 없는 공시는 컨센을 낡게 만들지 않음)
     p, p_txt = paid(ctx, fy)
-    fin = [x for f in sorted(ctx["years"]) if f < fy and (x := final_of(ctx, f))]
+    fin = [x for f in sorted(ctx["years"]) if f < fy and (x := dps_of(ctx, f, 4))]
     h = {f: (annual_dps(ctx, f) - sum(int(r["dps"]) for r in ctx["rounds"] if r["fy"] == f and r["special"] and r["dps"]))
             / share_factor(ctx["splits"], quarter_end(f, 4, ctx["acc"]), quarter_end(fy, 4, ctx["acc"])) for f in range(fy - 6, fy)}   # 특별배당 뺀 정규 연간 DPS
     ni_by = {f: owner_ni(ctx, f)[0] for f in range(fy - 6, fy)}
@@ -248,7 +248,7 @@ def for_year(ctx, fy, today):
             "cons_day": to_date(cons["기준일"]) if cons.get("기준일") else None, "cons_dps": c_dps,
             "cons_news": news if c_dps and news and news > c_dps["date"] else None, "cons_q": [x for x in ctx["cons"] if "quarter" in x],
             "share": share, "share_txt": share_txt, "share_src": share_src,
-            "last_final": final_of(ctx, fy - 1), "paid": p or 0, "paid_known": p is not None, "paid_txt": p_txt,
+            "last_final": dps_of(ctx, fy - 1, 4), "paid": p or 0, "paid_known": p is not None, "paid_txt": p_txt,
             "special_seen": any(r["special"] for r in ctx["rounds"]) or any(spiked(fin[:i], y) for i, y in enumerate(fin) if i),
             "evidence": evidence(ctx, fy), "asof": today}
 

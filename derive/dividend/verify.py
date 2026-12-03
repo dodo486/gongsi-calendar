@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""배당 검증 — 두 가지 성적. 과거 재현: 과거 회차마다 공시 직전 사실(view)로 같은 추정을 돌려 날짜·구분·금액(분기·중간) 적중률,
+"""배당 검증 — 두 가지 성적. 과거 재현: 과거 회차마다 공시 직전 사실(view)로 같은 추정을 돌려 날짜·구분·금액 적중률(금액은 작년 같은 회차 대비 방향·치우침·기준선도),
 금액은 장부와 같은 추정(predict.one)이 고른 값. 앞으로 채점: 결산 금액은 과거 컨센 이력이 없어 재현 대신 매일 장부의 예상 회차를
 store div_pred 에 쌓고(바뀐 날만), 실제 배당결정이 나온 회차마다 결정 직전 마지막 예상과 비교 — 우리 최종·컨센·신호마다 오차, 무리별 요약.
 store div_pred = {날짜: {"종목|배당종류|사업연도|분기": {per_share, pick, route, signals{신호: 원}, rules 범위가 기댄 해석 규칙, method 이력 방식, check 시장 대조에서 확인 목록에 올랐나, cons_n, policy}}}.
@@ -12,7 +12,7 @@ import json, datetime, statistics
 from core import store
 from core.paths import save_json, load_json, stamp, DIV_VERIFY_PATH, DIV_BOOK_PATH, EXPIRIES_PATH
 from core.krx_cal import t_minus, to_date, iso
-from derive.dividend.facts import quarter_end, GROUP
+from derive.dividend.facts import quarter_end, GROUP, TYPE_QUARTERS, dps_of, share_factor
 from derive.dividend.inputs import contexts, view, for_year
 from derive.dividend import predict
 from derive.dividend.date import GRADES
@@ -20,6 +20,7 @@ from derive.dividend.amount import RANGE
 
 LEAK_YEARS = 5   # 미래 오염 시험 — 최근 이만큼 해의 6월 초(분기·중간)·12월 초(결산)
 BAD = 1000
+BANDS = (5, 20)   # 금액 오차 적중 폭(%) — 앞 것은 '같음'으로 보는 폭(방향·치우침)
 
 def spoil(ctx, cut):
     """cut 날부터 일어난 일(사건 날짜 기준)을 전부 엉터리로 — 예측이 하나라도 바뀌면 미래가 섞인 것"""
@@ -64,12 +65,27 @@ def leak_test(ctxs, today):
     return out
 
 def hits(errs):
-    """오차(%) 목록 → 회차 · 같음 · ±5% · ±20% · 오차 중앙값"""
+    """오차(%) 목록 → 회차 · 같음 · ±BANDS · 오차 중앙값"""
     if not errs:
         return {}
     pct = lambda k: f"{k}/{len(errs)} ({k / len(errs) * 100:.0f}%)"
-    return {"회차": len(errs), "같음": pct(sum(e == 0 for e in errs)), "±5%": pct(sum(e <= 5 for e in errs)), "±20%": pct(sum(e <= 20 for e in errs)),
+    return {"회차": len(errs), "같음": pct(sum(e == 0 for e in errs)), **{f"±{b}%": pct(sum(e <= b for e in errs)) for b in BANDS},
             "오차 중앙값(%)": round(statistics.median(errs), 1)}
+
+def way(v, base):
+    """base 대비 방향 — 올림 1 · 같음 0(±BANDS[0]%) · 내림 −1"""
+    b = BANDS[0] / 100
+    return (v > base * (1 + b)) - (v < base * (1 - b))
+
+def amount_hits(xs):
+    """과거 재현 금액 줄 → 오차 · 방향 적중(작년 같은 회차 대비) · 치우침(실제보다 작게·크게) · 기준선(작년 같은 회차 그대로) 오차"""
+    based = [x for x in xs if x["last_dps"]]
+    err = lambda p, x: abs(p - x["actual_dps"]) / x["actual_dps"] * 100
+    return {**hits([err(x["pred_dps"], x) for x in xs]),
+            "방향 적중": f"{sum(way(x['pred_dps'], x['last_dps']) == way(x['actual_dps'], x['last_dps']) for x in based)}/{len(based)}",
+            "작게": sum(way(x["pred_dps"], x["actual_dps"]) < 0 for x in xs), "크게": sum(way(x["pred_dps"], x["actual_dps"]) > 0 for x in xs),
+            "기준선 오차 중앙값(%)": hits([err(x["last_dps"], x) for x in based]).get("오차 중앙값(%)"),
+            "특별배당 섞인 회차": sum(x["actual_special"] for x in xs)}
 
 def forward():
     """앞으로 채점 — 오늘 장부의 예상 회차를 기록에 더하고, 결정이 나온 회차를 결정 직전 마지막 예상과 비교 → (요약, 회차들)"""
@@ -126,19 +142,16 @@ def forward():
                          for rule in sorted({r for x in rows for r in x.get("rules", [])})},
              "신호별": {s: hits([x["sig_err"][s] for x in rows if s in x["sig_err"]]) for s in sorted({s for x in rows for s in x["sig_err"]})}}, rows)
 
-def verify():
-    today = datetime.date.today()
-    ctxs = contexts()
+def replay(ctxs):
+    """과거 재현 — 공시로 정한 회차마다 공시 직전 사실(view)로 장부와 같은 추정(predict.one)"""
     learned = {}
     med = lambda cut: learned.get(cut) or learned.setdefault(cut, predict.learn(ctxs, cut))
     exps = sorted(to_date(e["date"]) for e in load_json(EXPIRIES_PATH, {}).get("events", []) if e.get("type") == "선·옵 동시만기")
     month = lambda ex: next((x for x in exps if x >= ex), None)
-    leaks = leak_test(ctxs, today)
-    ahead, ahead_rows = forward()
     rows = []
     for c in ctxs:
         for r in c["rounds"]:
-            if r["src"] != "공시" or not r["decided"] or r["record"] < today - datetime.timedelta(days=400):
+            if r["src"] != "공시" or not r["decided"]:
                 continue
             cut = min([r["decided"]] + [n["date"] for n in c["rec_notices"] if n["record"] == r["record"]])
             v = view(c, cut)
@@ -148,7 +161,7 @@ def verify():
             if p is None:
                 rows.append({**base, "pred": "미실시 판정", "note": miss})
                 continue
-            prec = to_date(p["record_date"])
+            prec, last = to_date(p["record_date"]), dps_of(v, r["fy"] - 1, r["q"])
             pex, aex = to_date(t_minus(iso(prec), 1)), to_date(t_minus(iso(r["record"]), 1))
             rows.append({**base, "pred": p["method"], "grade": p["grade"], "pred_record": p["record_date"], "alt": p["alt"],
                          "err": abs((prec - r["record"]).days),
@@ -156,8 +169,25 @@ def verify():
                          "month_ok": month(pex) == month(aex), "cond": p["cond"],
                          "actual_dps": int(r["dps"]) if r["dps"] else None,
                          "actual_special": r["special"], "sig_dps": {c["signal"]: c["value"] for c in p["amount_signals"]}, "pred_dps": int(p["per_share"]) if p["per_share"] else None,
+                         "last_dps": last and last / share_factor(v["splits"], quarter_end(r["fy"] - 1, r["q"], c["acc"]), r["record"]),
+                         "fy": r["fy"], "pick": p["amount_pick"],
                          "charter": (c["charter"].get(GROUP[r["type"]]) or {}).get("v", ""),
                          "prev_fixed": next((x["fixed"] for x in reversed(v["rounds"]) if x["type"] == r["type"]), None)})
+    return rows
+
+def amounts(rows):
+    """과거 재현 금액 — 배당 종류마다 사업연도별·고른 신호별"""
+    got = [x for x in rows if x.get("pred_dps") and x.get("actual_dps")]
+    by = lambda t, key: {k: amount_hits([x for x in got if x["type"] == t and x[key] == k])
+                         for k in sorted({x[key] for x in got if x["type"] == t})}
+    return {t: {"사업연도별": by(t, "fy"), "고른 신호별": by(t, "pick")} for t in TYPE_QUARTERS}
+
+def verify():
+    today = datetime.date.today()
+    ctxs = contexts()
+    leaks = leak_test(ctxs, today)
+    ahead, ahead_rows = forward()
+    rows = replay(ctxs)
     judged = [x for x in rows if x["pred"] in ("고정", "유동")]
     ok = [x for x in judged if (x["pred"] == "고정") == x["actual_fixed"]]
     flo = [x for x in rows if x["pred"] == "유동" and not x["actual_fixed"]]
@@ -180,10 +210,7 @@ def verify():
         "유동 기준일 ±7일 이내": pct(sum(1 for x in flo if x["err"] <= 7), len(flo)),
         "월물 적중": pct(sum(1 for x in rows if x.get("month_ok")), sum(1 for x in rows if "month_ok" in x)),
         "조건부 신호(정관 O · 직전 고정)": cond,
-        "금액(분기·중간, 공시 직전)": {t: {**hits([abs(x["pred_dps"] - x["actual_dps"]) / x["actual_dps"] * 100 for x in xs]),
-                                         "특별배당 섞인 회차": sum(x["actual_special"] for x in xs)}
-                                     for t in ("분기배당", "중간배당")
-                                     for xs in [[x for x in rows if x.get("pred_dps") and x.get("actual_dps") and x["type"] == t]]},
+        "금액(공시 직전)": amounts(rows),
         "결산 금액(앞으로 채점)": ahead,
         "미래 오염 시험": {"다른 예측": len(leaks), "예": leaks[:5]},
         "한계": "정관(정기보고서 표)은 최신값 사용 — 과거 시점 값이 아님. 실적발표 예정일은 최근 수집분만 → 백테스트에서 A2 이사회형은 거의 안 쓰임",

@@ -357,12 +357,14 @@ def last_annual(ctx, fy, rec):
     """작년 연간 주당배당금을 기준일 rec 주식 기준으로(그 사이 분할·병합 보정)"""
     return annual_dps(ctx, fy - 1) / share_factor(ctx["splits"], quarter_end(fy - 1, 4, ctx["acc"]), rec)
 
-def final_of(ctx, fy):
-    """사업연도 결산배당(주당) — 결산 공시 회차, 없으면 KIND 연간 − 그해 분기·중간(공시로 다 본 해만).
-    0 = 안 함(연간 배당 없음), None = 모름(연간 전, 또는 분기·중간을 공시로 못 본 해)"""
-    r = next((r for r in ctx["rounds"] if r["type"] == "결산배당" and r["fy"] == fy and r["dps"]), None)
+def dps_of(ctx, fy, q):
+    """사업연도 fy 의 q 분기 배당(주당) — 그 회차 공시, 없으면 결산 몫(4분기)은 KIND 연간 − 그해 분기·중간(공시로 다 본 해만),
+    분기·중간은 공시로 다 본 분기면 안 함. 0 = 안 함, None = 모름"""
+    r = next((r for r in ctx["rounds"] if (r["fy"], r["q"]) == (fy, q) and r["dps"]), None)
     if r:
         return int(r["dps"])
+    if q != 4:
+        return 0 if seen(ctx, fy, q) else None
     y, p = ctx["years"].get(fy, {}), paid(ctx, fy)[0]
     if "dps" in y and not y["dps"]:
         return 0
