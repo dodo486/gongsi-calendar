@@ -12,7 +12,7 @@ UNSURE = ("목표", "검토")   # 판독 strength 중 회사가 약속하지 않
 ONE = "한 값으로 밝힌 약속(\"배당성향 25%\", \"주당 1,500원\") — 상한이 아니라 하한(과거 배당성향 19번 중 0번 아래·12번 위, 주당·총액 8번 중 0번 아래·3번 위)"   # 이번 회차 금액을 정한(확정) 줄만 그 값 그대로
 UNITS = (1000, 500, 100, 50, 10, 5, 1)
 STEPS = ("회사 정책 — 회사가 약속한 금액·비율을 그대로 계산한 이번 회차 하한·상한(모르는 끝은 비움, 목표·검토는 원문만)",
-         "성향 — 분기·중간은 직전 회차 반복, 결산은 작년 정규 연간 × 이익 연동 배율, 고배당 유지형은 요건 금액까지, 그해 분기·중간 금액 아래로 안 줌",
+         "성향 — 분기·중간은 직전 회차 반복, 결산은 작년 정규 연간 × 이익 연동 배율, 고배당 유지형은 요건 금액까지(작년 총액의 고배당 유지 한도 배 안일 때만), 그해 분기·중간 금액 아래로 안 줌",
          "금액 — 성향 값을 하한~상한 안으로 자르고 직전 금액 단위로 맞춤")   # 금액 단계 — 장부·엑셀은 이 표를 읽음
 PICKS = {"exact": "회사가 정한 금액", "lo": "정책 하한", "hi": "정책 상한", "habit": "성향"}   # 금액을 정한 단계 — 장부·엑셀·채점이 읽음
 
@@ -143,7 +143,8 @@ def policy(x):
 def habit(x):
     """2단계 — 회사 성향으로 이번 회차 값 {value, method, steps, assume, paid_amt} 또는 None. 가정은 과거 재현으로 살린 것만(적용한 가정 칸에 그대로).
     분기·중간 = 직전 같은 종류 정규 회차 반복. 결산 = 작년 정규 연간 DPS(특별배당 뺌, 예상 기준일 주식 기준) × 이익 연동 배율 − 올해 이미 정한 정규 배당 − 남은 분기·중간.
-    고배당 유지형(작년 KIND 고배당기업) = 올해도 요건(성향 40% 또는 25%·작년 총액 10% 증가 중 싼 쪽)을 맞추는 값까지. 그해 분기·중간 정규 금액 아래로 안 줌"""
+    고배당 유지형(작년 KIND 고배당기업) = 올해도 요건(성향 40% 또는 25%·작년 총액 10% 증가 중 싼 쪽)을 맞추는 값까지 — 그 금액이 작년 총액의
+    hd_reach 배(트레이더 조절값) 넘으면 포기한다고 보고 그대로. 그해 분기·중간 정규 금액 아래로 안 줌"""
     fy, r = x["fy"], x["reg_last"]
     if x["t"] != "결산배당":
         return r and {"value": int(r["dps"]) / r["adj"], "method": "직전 반복", "paid_amt": r["adj"] == 1,
@@ -166,13 +167,16 @@ def habit(x):
     if hd and x["shares"]:
         grow = HIGH_DIV["grow"] * hd["total"] / x["shares"]   # 현금배당 총액 10% 증가 — 지금 주식 수로 나눈 주당
         need = min(HIGH_DIV["payout"] / 100 * x["eps"], max(HIGH_DIV["low"] / 100 * x["eps"], grow)) if x["eps"] > 0 else grow   # 적자면 배당성향을 25%로 봄 → 증가 요건만
-        v = to_round(x, need)
+        v, reach = to_round(x, need), need * x["shares"] / hd["total"]
         if v > value:
-            method, value = "고배당 유지", v
+            keep = reach <= x["hd_reach"]
             steps.append(f"{fy - 1} 고배당기업 — 올해도 요건을 맞추면 연간 {need:,.0f}원("
                          + (f"성향 {HIGH_DIV['payout']}% {HIGH_DIV['payout'] / 100 * x['eps']:,.0f}원 또는 {HIGH_DIV['low']}%·" if x["eps"] > 0 else "적자라 배당성향 25%로 봄 — ")
-                         + f"작년 총액 {hd['total'] / 1e8:,.0f}억의 {HIGH_DIV['grow']:g}배 ÷ {x['shares'] / 1e8:,.2f}억주{' 중 싼 쪽' if x['eps'] > 0 else ''}) − 올해 이미 정한 배당 = {v:,.0f}원")
-            assume.append(f"작년 고배당기업이라 올해도 요건을 맞춘다고 봄({fy - 1} 지정)")
+                         + f"작년 총액 {hd['total'] / 1e8:,.0f}억의 {HIGH_DIV['grow']:g}배 ÷ {x['shares'] / 1e8:,.2f}억주{' 중 싼 쪽' if x['eps'] > 0 else ''}) − 올해 이미 정한 배당 = {v:,.0f}원 · "
+                         + f"작년 총액의 {reach:.1f}배라 고배당 유지 한도 {x['hd_reach']:g}배 " + ("안 → 맞춤" if keep else "넘음 → 포기"))
+            assume.append(f"작년 고배당기업이라 올해도 요건을 맞춘다고 봄(작년 총액의 {reach:.1f}배 ≤ 한도 {x['hd_reach']:g}배)" if keep
+                          else f"고배당 요건을 맞추려면 작년 총액의 {reach:.1f}배라 포기한다고 봄(한도 {x['hd_reach']:g}배)")
+            method, value = ("고배당 유지", v) if keep else (method, value)
     if x["reg_now"] and value < int(x["reg_now"]["dps"]):
         r = x["reg_now"]
         value, paid_amt = int(r["dps"]), True

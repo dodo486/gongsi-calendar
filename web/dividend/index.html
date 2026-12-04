@@ -400,6 +400,8 @@ function renderQueue(){   // 확인 목록 — 사람이 볼 재료 예외만, �
   const f2 = v => Number(v||0).toFixed(2);
   let h = `<div class="divlist"><div class="lh">🔎 확인 목록 — 돈 영향 있는 줄 ${QUEUE.counts.money} · 전체 ${QUEUE.counts.all} <span style="font-weight:400;color:var(--muted);font-size:11px">· ${esc(QUEUE.generated_at||"")}</span></div>
     <div class="dpm">확인 안 된 재료가 걸린 포인트: ${QUEUE.summary.map(m=>`${esc(m.index)} ${esc(m.month)} ${f2(m.open)}/${f2(m.total)}pt`).join(" · ")}</div>`;
+  h += `<div class="dpm">⚙ 조절값 ${(BOOK.settings || []).map(s=> `<label title="${esc(s.desc)}">${esc(s.label)} <input data-tune="${esc(s.key)}" value="${esc(s.value)}" size="4"></label>`).join(" ")}
+    <button data-tune-save>적용</button> <span style="color:var(--muted)">(마우스를 올리면 뜻 · 적용하면 다시 계산)</span></div>`;
   const talk = (QUEUE.talk || []).filter(x=> x.gap && matchQ(x));
   h += `<div class="lh">🗣 토의 — 우리 배당 vs 컨센 ${talk.length}건 <span style="font-weight:400;color:var(--muted);font-size:11px">· 차이 × 돈 영향 순</span></div>`;
   talk.slice(0, 50).forEach(x=>{
@@ -424,6 +426,14 @@ function renderQueue(){   // 확인 목록 — 사람이 볼 재료 예외만, �
   if(items.length > 200) h += `<div class="dpm">… ${items.length - 200}줄 더 (돈 영향 작은 순)</div>`;
   box.innerHTML = h + `</div>`;
   box.querySelectorAll(".qi").forEach(el=> el.querySelectorAll("button[data-v]").forEach(b=> b.addEventListener("click", ()=> judge(QUEUE.items[+el.dataset.i], b.dataset.v, el))));
+  box.querySelector("[data-tune-save]")?.addEventListener("click", tune);
+}
+async function tune(){   // 조절값 저장 → 서버가 배당 계산을 다시 돌리면 화면이 새로 읽음
+  const body = Object.fromEntries([...document.querySelectorAll("[data-tune]")].map(el=> [el.dataset.tune, +el.value.replace(/,/g,"").trim()]));
+  if(Object.values(body).some(v=> isNaN(v) || v < 0)) return alert("조절값은 0 이상 숫자로");
+  const r = await fetch("/api/div_settings", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  if(!r.ok) return alert("저장 실패: " + r.status);
+  alert("저장했습니다 — 다시 계산하면 화면이 새로 읽습니다");
 }
 async function judge(x, verdict, el){
   const fix = el.querySelector("[data-fix]")?.value.replace(/,/g,"").trim() || "";
