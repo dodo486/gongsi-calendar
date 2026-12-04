@@ -36,7 +36,7 @@ def _has(*words):
     return lambda c, r=None: any(w in c for w in words)
 
 DOCS = [
-    Doc("decision", ("I",), 800, _own("현금ㆍ현물배당결정"), dv.parse_decision, 3),
+    Doc("decision", ("I",), 800, _own("현금ㆍ현물배당결정"), dv.parse_decision, 4),
     Doc("record", ("I",), 800, lambda c, r: _own("주주명부폐쇄")(c) and "배당" in c, dv.parse_record),
     Doc("agm_record", ("I",), 800, _own("주주명부폐쇄"), None),
     Doc("notice", ("I",), 800, lambda c, r: _own("기타경영사항")(c) and ("배당" in c or "기준일" in c or c.endswith("기타경영사항(자율공시)"))

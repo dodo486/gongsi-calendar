@@ -63,7 +63,7 @@ def assemble(entries, acc):
         r = merged.setdefault(key_of(e, iso(e["rcept_dt"]) if dec else None),
                               {"code": e["code"], "name": e["name"], "market": e["market"], "div_type": "",
                                "per_share": "", "record_date": "", "pay_date": "", "decided": "", "rcept_no": e["rcept_no"], "rcept_dt": "",
-                               "note": [], "total": 0})
+                               "note": [], "total": 0, "in_kind": False})
         r["div_type"] = e["div_type"] if e.get("div_type") in TYPE_QUARTERS else r["div_type"] or e.get("div_type") or ""
         r["rcept_dt"] = max(r["rcept_dt"], e["rcept_dt"])
         if e.get("record_date"):
@@ -73,6 +73,7 @@ def assemble(entries, acc):
             r["pay_date"] = e.get("pay_date") or r["pay_date"]
             r["note"] = e.get("note") or r["note"]
             r["total"] = e.get("total") or r["total"]
+            r["in_kind"] = e.get("in_kind", False)
             r["decided"] = r["decided"] or iso(e["rcept_dt"])
             r["rcept_no"] = e["rcept_no"]
     return [r for r in merged.values() if r["record_date"]]
@@ -135,7 +136,7 @@ def context(stock, entries, policy, acc, agm_records):
         fy, q, qe = slot_of(t, decided if decided and decided < record else record, acc, record)
         rounds.append({"type": t, "fy": fy, "q": q, "qe": qe, "record": record, "decided": decided, **rest})
     for r in filings:
-        if not r["decided"] or r["div_type"] not in TYPE_QUARTERS:
+        if not r["decided"] or r["div_type"] not in TYPE_QUARTERS or r["in_kind"]:   # 현물배당은 현금배당 회차가 아님(지수에서 배당락으로 안 빠짐)
             continue
         add(r["div_type"], to_date(r["record_date"]), to_date(r["decided"]), dps=r["per_share"], pay=to_date(r["pay_date"]), src="공시", rcept_no=r["rcept_no"],
             note=r["note"], total=r["total"])
@@ -153,15 +154,15 @@ def context(stock, entries, policy, acc, agm_records):
     for r in rounds:
         r["fixed"] = r["record"] == r["qe"]
         r["amount_first"] = bool(r["decided"] and r["decided"] < r["record"])
-        prior = list(int(x["dps"]) / share_factor(splits, x["record"], r["record"]) for x in rounds
-                       if x["type"] == r["type"] and x["record"] < r["record"] and x["dps"])
+        prior = list((int(x["dps"]) - x["special"]) / share_factor(splits, x["record"], r["record"]) for x in rounds
+                       if x["type"] == r["type"] and x["record"] < r["record"] and x["dps"])   # 같은 종류 지난 회차의 정규 몫
         dps = int(r["dps"]) if r["dps"] else 0
         said = next((int(m.group(1).replace(",", "")) for n in r["note"] if (m := re.search(r"([\d,]+)원\)?\s*이\s*특별배당", n))), None)
-        tell = next((k for k, (d, row) in tells.items() if k[0] == r["fy"] and (r["type"].startswith(row["slot"]) or row["slot"] == "연간") and d <= (r["decided"] or r["record"])), None)
+        tell = dps and next((k for k, (d, row) in tells.items() if k[0] == r["fy"] and (r["type"].startswith(row["slot"]) or row["slot"] == "연간") and d <= (r["decided"] or r["record"])), None)
         row = tell and tells.pop(tell)[1]
         stated = min(dps, said if said is not None else dps if any("특별배당" in n for n in r["note"]) else row["lo"] if row and row["kind"] == "dps"
                      else row["lo"] * dps / r["total"] if row and r["total"] else 0)   # 회사가 밝힌 주당 특별배당 — 비고의 금액 > 비고가 회차 전부라 함 > 계획 공시
-        r["special"] = dps if r["type"] != "결산배당" and spiked(prior, dps - stated) else stated   # 남은 몫도 분기·중간 패턴을 벗어나면 전부 특별(결산 큰 인상은 2024 결산 2배 인상 24회 중 17회 다음 해 유지라 정규)
+        r["special"] = max(stated, dps - prior[-1]) if r["type"] != "결산배당" and spiked(prior, dps - stated) else stated   # 남은 몫이 분기·중간 패턴을 벗어나면 직전 정규 몫을 넘는 만큼 특별(결산 큰 인상은 2024 결산 2배 인상 24회 중 17회 다음 해 유지라 정규)
     for a in agms:
         a["fy"] = slot_of("결산배당", a["date"], acc)[0]
 
@@ -479,12 +480,3 @@ def owner_ni(ctx, fy, sh=0):
         return v, txt, guess
     c = cons_of(ctx, fy, "eps")
     return (c["eps"] * sh, f"{iso(c['date'])} 네이버 컨센 EPS {c['eps']:,}원 × {sh / 1e8:,.2f}억주", "네이버 컨센 EPS") if c and sh else (None, "", "")
-
-def debt_ratio(ctx):
-    """부채비율(부채 ÷ 자본) — 네이버 가장 최근 분기 실적, 연결 없으면 별도 → (비율, 근거), 모르면 (None, "")"""
-    for basis in ("연결", "별도"):
-        got = sorted((k, r) for k, r in ctx["nfin"].items() if k.startswith(f"{basis}|Q|") and not r["est"] and "부채비율" in r["v"])
-        if got:
-            k, r = got[-1]
-            return r["v"]["부채비율"] / 100, f"{k.split('|')[2]} {basis} 부채비율 {r['v']['부채비율']:g}%(네이버)"
-    return None, ""
