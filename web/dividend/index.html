@@ -704,6 +704,20 @@ function exportXlsx(pick){
   ws["!autofilter"] = {ref: ws["!ref"]};
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "배당");
+  const sheet = (name, head, rows, widths, wrap)=> {   // 목록 탭 — 머리줄 + 줄들, wrap 칸은 줄바꿈
+    const s = XLSX.utils.aoa_to_sheet([head, ...rows]);
+    paint(s, (R, C)=> R === 0 ? HEAD : C === wrap ? WRAP : CELL);
+    s["!cols"] = widths.map(w=> ({wch: w}));
+    s["!autofilter"] = {ref: s["!ref"]};
+    XLSX.utils.book_append_sheet(wb, s, name);
+  };
+  sheet("토의", ["종목명", "종목코드", "회차", "우리(원)", "컨센(원)", "우리−컨센(%)", "돈 영향(%)", "적용한 가정"],   // 우리 배당과 컨센이 다른 회차 — 차이 × 돈 영향(지수pt 비중) 순(확인 목록 talk)
+        (QUEUE.talk || []).filter(x=> x.gap).map(x=> [x.name, "A" + x.code, `${x.fy} ${x.div_type}`, x.ours || "금액 없음", x.cons, x.gap, x.impact, (x.assume || []).join("\n")]),
+        [16, 9, 14, 10, 10, 11, 10, 90], 7);
+  sheet("고배당 의지", ["종목명", "종목코드", "회차", "의지 등급", "요건 금액(원)", "반영", "우리 배당(원)", "근거"],   // 작년 고배당기업 — 회사 유지 의지 등급과 근거(장부 amount_hd)
+        ROWS.filter(e=> e.kind === "est" && e.amount_hd).sort((a, b)=> a.amount_hd.grade.localeCompare(b.amount_hd.grade) || (b.mktcap || 0) - (a.mktcap || 0))
+            .map(e=> [e.name, "A" + e.code, e.quarter, e.amount_hd.grade, e.amount_hd.need, e.amount_hd.keep ? "반영" : "안 함", Number(e.per_share) || "", e.amount_hd.why]),
+        [16, 9, 10, 30, 12, 6, 12, 100], 7);
   pdfs.forEach(c=> {   // PDF 탭 — 오늘자 ETF PDF, 앞장 지수pt 가 여기를 봄(B3 지수 종가, B4 합계 평가액)
     const n = c.pdf.length + XL_PDF_HEAD;
     const aoa = [["ETF", `${c.etf} (${c.etf_code})`], ["PDF 기준일", c.pdf_date], ["지수 전일 종가", c.index_close], ["PDF 합계 평가액", c.pdf_value], [],

@@ -180,7 +180,10 @@ def build():
                    if (b := r.get("amount_band")) else "",
                    lambda r: _signal_memo(r.get("amount_explain", {}).get("policy", {}), used(r, "policy"))),
                   ("성향(원)", "우리 근거", "회사 배당 성향으로 본 이번 회차 값(자르기·단위 맞추기 전). 메모에 계산", None, 12,
-                   lambda r: r.get("amount_habit") or "", lambda r: _signal_memo(r.get("amount_explain", {}).get("habit", {}), used(r, "habit")))] \
+                   lambda r: r.get("amount_habit") or "", lambda r: _signal_memo(r.get("amount_explain", {}).get("habit", {}), used(r, "habit"))),
+                  ("고배당 유지", "우리 근거", "작년 고배당기업 — 회사의 유지 의지 등급(1 올해 약속·2 올해 발언·3 작년 의도적 행동이면 요건 금액까지, 4 근거 없음·5 포기면 안 올림)과 올해도 요건을 맞추는 이번 회차 금액. 메모에 근거 원문", None, 22,
+                   lambda r: (h["grade"] + f" · 요건 {h['need']:,}원" + (" → 반영" if h["keep"] else "")) if (h := r.get("amount_hd")) else "",
+                   lambda r: r["amount_hd"]["why"] if r.get("amount_hd") else "")] \
         + [(f"{name}(원)", "시장", f"시장 배당 — {name}(우리 배당과 따로 구함). 메모에 근거", None, 12,
             lambda r, k=k: mk(r, k).get("value", ""), lambda r, k=k: mk(r, k).get("basis", "")) for k, (name, _, _) in SOURCES.items()] \
         + [("우리−컨센(%)", "시장", "우리 배당이 컨센보다 몇 % 큰가(−면 작음) — 차이가 큰 회차가 토의 대상", None, 10, gap, None)]

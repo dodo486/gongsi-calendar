@@ -147,7 +147,7 @@ def habit(x):
     의지 근거가 없거나 포기를 밝혔으면 그대로. 그해 분기·중간 정규 금액 아래로 안 줌"""
     fy, r = x["fy"], x["reg_last"]
     if x["t"] != "결산배당":
-        return r and {"value": int(r["dps"]) / r["adj"], "method": "직전 반복", "paid_amt": r["adj"] == 1,
+        return r and {"value": int(r["dps"]) / r["adj"], "method": "직전 반복", "paid_amt": r["adj"] == 1, "need": False, "hd": None,
                       "steps": [f"직전 회차({r['fy']} Q{r['q']}) {int(r['dps']):,}원" + (f" · 그 뒤 {'분할' if r['adj'] > 1 else '병합'} 1주→{r['adj']:g}주 보정" if r["adj"] != 1 else "")],
                       "assume": ["직전 같은 회차 금액을 반복한다고 봄"]}
     if not x["prev_adj"]:
@@ -163,27 +163,28 @@ def habit(x):
     steps = [f"[{method}] 작년({fy - 1}) 정규 연간 {x['prev_adj']:,.0f}원" + (f" × {k:.2f}배({why})" if k != 1 else f" ({why})" if why else "")
              + (f" − 올해 이미 정한 정규 배당 {x['paid_reg']:,.0f}원" if x["paid_reg"] else "") + (f" − 남은 분기·중간 {rest:,.0f}원" if rest else "") + f" = {value:,.0f}원"]
     assume = [f"작년 연간 금액을 이어 간다고 봄({method})"] + ([f"이익이 는 만큼의 절반을 올린다고 봄({why})"] if k != 1 else [])
-    hd, paid_amt, need_amt = x["hd"], False, False
+    hd, paid_amt, need_amt, hd_out = x["hd"], False, False, None
     if hd and x["shares"]:
         grow = HIGH_DIV["grow"] * hd["total"] / x["shares"]   # 현금배당 총액 10% 증가 — 지금 주식 수로 나눈 주당
         need = min(HIGH_DIV["payout"] / 100 * x["eps"], max(HIGH_DIV["low"] / 100 * x["eps"], grow)) if x["eps"] > 0 else grow   # 적자면 배당성향을 25%로 봄 → 증가 요건만
         v, said = to_round(x, need), x["hd_said"]
-        if v > value:
+        if v > value:   # 요건 금액이 성향보다 클 때만 의지가 금액을 바꿈
             keep = bool(said and said["on"])
+            hd_out = {"grade": said["grade"] if said else "등급 4 근거 없음", "keep": keep, "need": round(v), "why": said["why"] if said else "유지 의지를 밝힌 공시·발언 못 찾음"}
             steps.append(f"{fy - 1} 고배당기업 — 올해도 요건을 맞추면 연간 {need:,.0f}원("
                          + (f"성향 {HIGH_DIV['payout']}% {HIGH_DIV['payout'] / 100 * x['eps']:,.0f}원 또는 {HIGH_DIV['low']}%·" if x["eps"] > 0 else "적자라 배당성향 25%로 봄 — ")
                          + f"작년 총액 {hd['total'] / 1e8:,.0f}억의 {HIGH_DIV['grow']:g}배 ÷ {x['shares'] / 1e8:,.2f}억주{' 중 싼 쪽' if x['eps'] > 0 else ''}) − 올해 이미 정한 배당 = {v:,.0f}원 · "
                          + (f"회사가 {'유지' if keep else '포기'} 의지를 밝힘({said['why']}) → {'맞춤' if keep else '안 맞춤'}" if said else "회사가 유지 의지를 밝힌 근거 없음 → 안 맞춤"))
-            assume.append(f"회사가 고배당 요건 유지 의지를 밝혀 올해도 맞춘다고 봄 — {said['why']}" if keep
-                          else f"회사가 고배당 요건 포기를 밝혀 안 맞춘다고 봄 — {said['why']}" if said
-                          else f"작년 고배당기업이지만 유지 의지를 밝힌 근거가 없어 요건 금액 {v:,.0f}원을 안 씀")
+            assume = [f"회사가 고배당 요건 유지 의지를 밝혀 올해도 맞춘다고 봄 — {said['why']}"] if keep else assume + [
+                          f"회사가 고배당 요건 포기를 밝혀 안 맞춘다고 봄 — {said['why']}" if said
+                          else f"작년 고배당기업이지만 유지 의지를 밝힌 근거가 없어 요건 금액 {v:,.0f}원을 안 씀"]
             method, value, need_amt = ("고배당 유지", v, True) if keep else (method, value, False)
     if x["reg_now"] and value < int(x["reg_now"]["dps"]):
         r = x["reg_now"]
         value, paid_amt, need_amt = int(r["dps"]), True, False
         steps.append(f"올해 Q{r['q']} {r['type']} {value:,}원 아래로 안 줌 → {value:,}원")
         assume.append("결산을 그해 분기·중간 금액 아래로 안 준다고 봄(과거 분기 43회 중 0회, 중간 31회 중 3회 아래)")
-    return {"value": value, "method": method, "steps": steps, "assume": assume, "paid_amt": paid_amt, "need": need_amt} if value > 0 else None
+    return {"value": value, "method": method, "steps": steps, "assume": assume, "paid_amt": paid_amt, "need": need_amt, "hd": hd_out} if value > 0 else None
 
 def estimate(x):
     """금액 하나 + 표시 둘(특별배당 가능성 — 결산에서 특별배당 이력과 올해 이익 튐이 같이 켜지면 · 실적 서프라이즈 가능성 — 직전 2개 분기 순이익이 발표 전 컨센 상회).
@@ -239,6 +240,6 @@ def estimate(x):
         else f"{PICKS[pick]} {value:,}원(성향 값 없음)"
     return {"per_share": str(value) if value else "", "amount_grade": grade, "amount_pick": pick if value else "", "amount_basis": basis,
             "amount_band": {"lo": lo and round(lo), "hi": hi and round(hi)} if band_txt else {},
-            "amount_habit": round(v) if v else None, "amount_method": hb["method"] if hb else "",
+            "amount_habit": round(v) if v else None, "amount_method": hb["method"] if hb else "", "amount_hd": hb and hb["hd"],   # 작년 고배당기업 — 의지 등급·요건 금액
             "amount_assume": assume, "amount_sure": "" if not value else "계산 확정" if pick in ("exact", "lo", "hi") and not assume else "예상",
             "amount_explain": explain, "amount_uses": uses, "amount_special": special, "amount_surprise": surprise}

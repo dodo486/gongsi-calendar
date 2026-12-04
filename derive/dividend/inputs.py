@@ -238,7 +238,7 @@ def for_year(ctx, fy, today):
     hd = ctx["high_div"].get(fy - 1)
     said = max((p for p in ctx["policies"] if p["kind"] == "hd_keep" and p["fy"][0] <= fy <= p["fy"][1]), key=lambda p: p["date"], default=None)   # 회사가 올해 고배당 요건을 지킬지 밝힌 말(리서치·사람 줄)
     last_total = (ctx["years"].get(fy - 1) or {}).get("total")   # 작년 현금배당 총액(KIND, 특별 포함) — 10% 증가 요건은 총액 기준(2025 지정 474곳 중 444곳이 총액 증가율과 일치, 주당은 256곳)
-    return {"hd": {**hd, "total": last_total} if hd and hd["known"] <= today and last_total else None, "hd_said": said and {"on": said["on"], "sig": said["sig"], "check": said["check"], "why": f"{iso(said['date'])} {said.get('title', '')} — {(said.get('text') or '')[:90]}"}, "fy": fy, "pol": pol, "now": now, "ni_by": ni_by, "habit": habit,
+    return {"hd": {**hd, "total": last_total} if hd and hd["known"] <= today and last_total else None, "hd_said": said and {"on": said["on"], "sig": said["sig"], "check": said["check"], "grade": said.get("title", ""), "why": f"{iso(said['date'])} {said.get('title', '')} — {(said.get('text') or '')[:90]}"}, "fy": fy, "pol": pol, "now": now, "ni_by": ni_by, "habit": habit,
             "sep": net_income(ctx, fy, "별도"), "cons": cons, "cons_n": cons.get("기관수", 0),
             "cons_dps": c_dps, "cons_q": [x for x in ctx["cons"] if "quarter" in x],
             "share": share, "share_txt": share_txt, "share_src": share_src,
