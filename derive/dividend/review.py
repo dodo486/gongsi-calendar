@@ -6,7 +6,7 @@
 돈 영향 = 그 배당 건이 지수배당포인트 합계(그 지수·월물)에서 차지하는 %, 지수 중 가장 큰 값 — 지수마다 포인트 크기가 달라 비율로.
 금액에 안 쓰인 빈 재료는 영향 0(맨 아래). 같은 회사·재료·값은 한 줄(여러 공시·배당 건이면 sigs·rows 에 모음 — 판정은 sigs 전부에)
 요약: 지수·월물마다 합계 중 확인할 재료가 걸린 배당 건의 포인트
-토의 목록(talk): 우리 배당과 컨센이 다른 예상 회차 — 차이(%) × 돈 영향 순. 합의·토의를 가르는 선은 2027 결산 채점(verify 컨센 오차) 뒤 데이터로
+토의 목록(talk): 우리 배당과 컨센이 다른 예상 회차(우리 금액 없음 = −100%) — 차이(%) × 돈 영향 순. 합의·토의를 가르는 선은 2027 결산 채점(verify 컨센 오차) 뒤 데이터로
 
   python -m derive.dividend.review
 """
@@ -67,9 +67,10 @@ def build():
                                                                  "why": "같은 원문을 다른 칸으로도 읽음" if p["quote"] in twin else p["why"], "rows": [], "impact": 0})
                 x["rows"].append(r["id"])
                 x["impact"] = max(x["impact"], round(share.get(r["id"], 0), 2))
-    talk = sorted(({"code": r["code"], "name": r["name"], "fy": int(r["quarter"][:4]), "div_type": r["div_type"], "row": r["id"], "ours": int(r["per_share"]), "cons": c,
-                    "gap": round((int(r["per_share"]) / c - 1) * 100), "impact": round(share.get(r["id"], 0), 2), "pick": r.get("amount_pick", ""), "assume": r.get("amount_assume", [])}
-                   for r in book.get("rows", []) if r["kind"] == "est" and r.get("per_share") and (c := r.get("market_dps", {}).get("cons", {}).get("value"))),
+    talk = sorted(({"code": r["code"], "name": r["name"], "fy": int(r["quarter"][:4]), "div_type": r["div_type"], "row": r["id"], "ours": int(r.get("per_share") or 0), "cons": c,
+                    "gap": round((int(r.get("per_share") or 0) / c - 1) * 100), "impact": round(share.get(r["id"], 0), 2), "pick": r.get("amount_pick", ""),
+                    "assume": r.get("amount_assume", []) or [r.get("amount_basis", "")]}
+                   for r in book.get("rows", []) if r["kind"] == "est" and (c := r.get("market_dps", {}).get("cons", {}).get("value"))),
                   key=lambda x: (-abs(x["gap"]) * x["impact"], -abs(x["gap"])))
     open_rows = {i for x in items.values() if x["impact"] for i in x["rows"]}
     summary = [{"index": ix, "month": mo, "total": round(sum(p for _, p in xs), 4), "open": round(sum(p for i, p in xs if i in open_rows), 4)}

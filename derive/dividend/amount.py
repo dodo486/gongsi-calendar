@@ -163,13 +163,15 @@ def habit(x):
              + (f" − 올해 이미 정한 정규 배당 {x['paid_reg']:,.0f}원" if x["paid_reg"] else "") + (f" − 남은 분기·중간 {rest:,.0f}원" if rest else "") + f" = {value:,.0f}원"]
     assume = [f"작년 연간 금액을 이어 간다고 봄({method})"] + ([f"이익이 는 만큼의 절반을 올린다고 봄({why})"] if k != 1 else [])
     hd, paid_amt = x["hd"], False
-    if hd and x["eps"] > 0:
-        need = min(HIGH_DIV["payout"] / 100 * x["eps"], max(HIGH_DIV["low"] / 100 * x["eps"], hd["last"] * HIGH_DIV["grow"]))
+    if hd and x["shares"]:
+        grow = HIGH_DIV["grow"] * hd["total"] / x["shares"]   # 현금배당 총액 10% 증가 — 지금 주식 수로 나눈 주당
+        need = min(HIGH_DIV["payout"] / 100 * x["eps"], max(HIGH_DIV["low"] / 100 * x["eps"], grow)) if x["eps"] > 0 else grow   # 적자면 배당성향을 25%로 봄 → 증가 요건만
         v = to_round(x, need)
         if v > value:
             method, value = "고배당 유지", v
-            steps.append(f"{fy - 1} 고배당기업 — 올해도 요건을 맞추면 연간 {need:,.0f}원(성향 {HIGH_DIV['payout']}% {HIGH_DIV['payout'] / 100 * x['eps']:,.0f}원 또는 "
-                         f"{HIGH_DIV['low']}%·작년 {hd['last']:,.0f}원의 {HIGH_DIV['grow']:g}배 중 싼 쪽) − 올해 이미 정한 배당 = {v:,.0f}원")
+            steps.append(f"{fy - 1} 고배당기업 — 올해도 요건을 맞추면 연간 {need:,.0f}원("
+                         + (f"성향 {HIGH_DIV['payout']}% {HIGH_DIV['payout'] / 100 * x['eps']:,.0f}원 또는 {HIGH_DIV['low']}%·" if x["eps"] > 0 else "적자라 배당성향 25%로 봄 — ")
+                         + f"작년 총액 {hd['total'] / 1e8:,.0f}억의 {HIGH_DIV['grow']:g}배 ÷ {x['shares'] / 1e8:,.2f}억주{' 중 싼 쪽' if x['eps'] > 0 else ''}) − 올해 이미 정한 배당 = {v:,.0f}원")
             assume.append(f"작년 고배당기업이라 올해도 요건을 맞춘다고 봄({fy - 1} 지정)")
     if x["reg_now"] and value < int(x["reg_now"]["dps"]):
         r = x["reg_now"]

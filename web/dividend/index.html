@@ -404,7 +404,7 @@ function renderQueue(){   // 확인 목록 — 사람이 볼 재료 예외만, �
   h += `<div class="lh">🗣 토의 — 우리 배당 vs 컨센 ${talk.length}건 <span style="font-weight:400;color:var(--muted);font-size:11px">· 차이 × 돈 영향 순</span></div>`;
   talk.slice(0, 50).forEach(x=>{
     h += `<div class="qi"><span class="imp">${x.impact?x.impact.toFixed(1)+"%":"-"}</span> <b>${esc(x.name)}</b> ${esc(x.fy)} ${esc(x.div_type)}
-      우리 <b>${won(x.ours)}원</b> · 컨센 ${won(x.cons)}원 · <b>${x.gap > 0 ? "+" : ""}${x.gap}%</b>
+      우리 <b>${x.ours ? won(x.ours) + "원" : "금액 없음"}</b> · 컨센 ${won(x.cons)}원 · <b>${x.gap > 0 ? "+" : ""}${x.gap}%</b>
       ${(x.assume || []).length ? `<div class="src">가정: ${x.assume.map(esc).join(" / ")}</div>` : ""}</div>`;
   });
   h += `<div class="lh">🔎 재료 확인</div>`;
