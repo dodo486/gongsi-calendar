@@ -110,7 +110,7 @@ def forward():
         snap[key] = {
             "per_share": int(r["per_share"]), "pick": r.get("amount_pick", ""), "route": r.get("amount_route", ""),
             "signals": {**{s["signal"]: s["value"] for s in r.get("amount_signals", [])}, **{f"범위 {k}": v for k, v in r.get("amount_range", {}).items()}},
-            "rules": r.get("amount_rules", []), "method": r.get("amount_method", ""), "check": bool(r.get("amount_check")), "cons_n": int((inp.get("컨센 기관 수") or "0곳").rstrip("곳") or 0),
+            "rules": r.get("amount_rules", []), "method": r.get("amount_method", ""), "cons_n": int((inp.get("컨센 기관 수") or "0곳").rstrip("곳") or 0),
             "policy": "회사 정책" in inp}
     if snap and (not log or log[max(log)] != snap):
         log[today] = snap

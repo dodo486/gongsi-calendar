@@ -230,9 +230,6 @@ def for_year(ctx, fy, today):
             got = sum(x["total"] for x in s["rounds"] if x["fy"] == fy and x["decided"].year == fy)
             now[k] = {"now": min(got / aim["lo"], 1), "now_txt": f"{s['name']} {fy}년 안에 정한 배당 {got / 1e12:,.1f}조 ÷ 밝힌 {fy} 현금 {aim['lo'] / 1e12:,.1f}조"}
     c_dps = cons_of(ctx, fy, "dps")
-    news = max([p["date"] for p in pol.values() if p["kind"] in ("dps", "cash", "payout", "return", "budget") and p.get("lo") is not None]
-               + [r["decided"] for r in ctx["rounds"] if r["decided"] and r["fy"] == fy],
-               default=None)   # 회사가 마지막으로 낸 그 사업연도 배당 숫자 정책 줄·배당결정 공시(고배당 지정·금액 없는 공시·다른 사업연도 배당결정은 컨센을 낡게 만들지 않음)
     p, p_txt = paid(ctx, fy)
     h = {f: regular_dps(ctx, f) / share_factor(ctx["splits"], quarter_end(f, 4, ctx["acc"]), quarter_end(fy, 4, ctx["acc"])) for f in range(fy - 6, fy)}
     ni_by = {f: owner_ni(ctx, f)[0] for f in range(fy - 6, fy)}
@@ -248,8 +245,7 @@ def for_year(ctx, fy, today):
     return {"hd": {**hd, "last": annual_dps(ctx, fy - 1) / share_factor(ctx["splits"], quarter_end(fy - 1, 4, ctx["acc"]), quarter_end(fy, 4, ctx["acc"]))}   # 작년 연간 총액(특별 포함) — 고배당 요건은 다 합친 배당
             if hd and hd["known"] <= today else None, "fy": fy, "pol": pol, "now": now, "payouts": payouts, "pays": list(payouts.values()), "ni_by": ni_by, "habit": habit,
             "sep": net_income(ctx, fy, "별도"), "cons": cons, "cons_n": cons.get("기관수", 0),
-            "cons_day": to_date(cons["기준일"]) if cons.get("기준일") else None, "cons_dps": c_dps,
-            "cons_news": news if c_dps and news and news > c_dps["date"] else None, "cons_q": [x for x in ctx["cons"] if "quarter" in x],
+            "cons_dps": c_dps, "cons_q": [x for x in ctx["cons"] if "quarter" in x],
             "share": share, "share_txt": share_txt, "share_src": share_src,
             "last_final": dps_of(ctx, fy - 1, 4), "per_year": len(quarter_owner(ctx["rounds"])[1]) or 1, "paid": p or 0, "paid_known": p is not None,
             "paid_txt": p_txt, "paid_reg": (p or 0) - sum(r["special"] for r in ctx["rounds"] if r["fy"] == fy and r["type"] != "결산배당"),   # 이미 정한 배당 중 정규 몫 — 정규 기준 값(이력)에서 뺌
