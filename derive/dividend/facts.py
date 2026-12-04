@@ -153,7 +153,7 @@ def context(stock, entries, policy, acc, agm_records):
         r["amount_first"] = bool(r["decided"] and r["decided"] < r["record"])
         prior = list(int(x["dps"]) / share_factor(splits, x["record"], r["record"]) for x in rounds
                        if x["type"] == r["type"] and x["record"] < r["record"] and x["dps"])
-        r["special"] = bool(r["dps"]) and spiked(prior, int(r["dps"]))
+        r["special"] = bool(r["dps"]) and (any("특별" in n for n in r["note"]) or r["type"] != "결산배당" and spiked(prior, int(r["dps"])))   # 결산의 큰 인상은 정규(2024 결산 2배 인상 24회 중 17회 다음 해 유지)
     for a in agms:
         a["fy"] = slot_of("결산배당", a["date"], acc)[0]
 
