@@ -24,13 +24,13 @@ from core.paths import save_json, load_json, stamp, DIVIDEND_CHECK_PATH, DIV_BOO
 from core.krx_cal import t_minus, to_date
 from derive.dividend import facts
 from derive.dividend.facts import quarter_end, SEASON_DAYS
+from derive.dividend.amount import UNSURE
 
 METHODS = {"고정", "유동", "유동 가능", "판별 불가", "확정 기준일"}
 JARGON = re.compile(r"\bA[12]\b|\bD1[34]\b|정관 [OX]\b|앵커")
 POLICY_JUMP = 5   # 정책 줄 주당 금액이 작년 연간의 이 배수 넘으면 단위·종류를 잘못 읽은 의심
 EXDIV_NEAR = 20   # 거래소 배당락 안내와 장부 회차를 짝지을 날 수
-LAYERS = {"facts": 0, "inputs": 1, "date": 2, "amount": 2, "predict": 3, "book": 4, "verify": 4, "review": 5, "points": 5, "check": 6}   # 사실 → 재료 → 날짜·금액(서로 모름) → 예측 → 장부·검증 → 읽기만
-CONS_GAP = 0.5   # 예상 금액이 컨센과 이만큼 넘게 다르면 경고 — 컨센은 과거 검증 전이라 순서엔 못 넣고 사람 눈으로
+LAYERS = {"facts": 0, "inputs": 1, "date": 2, "amount": 2, "market": 2, "predict": 3, "book": 4, "verify": 4, "review": 5, "points": 5, "check": 6}   # 사실 → 재료 → 날짜·우리 금액·시장 금액(서로 모름) → 예측 → 장부·검증 → 읽기만
 MIN_HIT = {"판정 적중(고정/유동)": 93, "월물 적중": 93, "유동 기준일 ±7일 이내": 85}
 HD_SHOW = 5   # 고배당 대조에서 낱낱이 보여줄 수
 
@@ -125,9 +125,6 @@ def check():
                 err(w, f"화면 문구에 내부 용어: {txt}")
         if any(r and rec and abs((r - rec).days) <= 30 for r in real.get(e["code"], [])):
             warn(w, "확정 배당과 기준일 ±30일 겹침")
-        cons = next((x["value"] for x in e.get("amount_signals", []) if x["signal"] == "consensus_left"), None)
-        if cons and e["per_share"] and abs(int(e["per_share"]) - cons) > CONS_GAP * cons:
-            warn(w, f"예상 {int(e['per_share']):,}원이 컨센 {cons:,}원과 {CONS_GAP:.0%} 넘게 다름 — {e['amount_basis']}")
 
     # ── 회차·공시 짝 ──
     for s, c in book["companies"].items():
@@ -159,8 +156,9 @@ def check():
         if e["kind"] != "est" or e.get("div_type") != "결산배당":
             continue
         fy = int(e["quarter"][:4])
-        pol = [p for p in book["companies"].get(e["code"], {}).get("policies", []) if p["fy"][0] <= fy <= p["fy"][1] and (p["kind"] == "cash" or p["kind"] == "dps" and p["hi"])]
-        if pol and not any(x["signal"] == "stated" for x in e.get("amount_signals", [])):
+        pol = [p for p in book["companies"].get(e["code"], {}).get("policies", []) if p["fy"][0] <= fy <= p["fy"][1] and p["slot"] in ("연간", "결산") and p.get("strength") not in UNSURE
+               and (p["kind"] == "cash" or p["kind"] == "dps" and p["hi"])]
+        if pol and not e.get("amount_explain", {}).get("policy", {}).get("used"):
             warn(f"예상 {e['name']}({e['code']}) {e['quarter']}", f"회사 정책({pol[-1]['date']} {pol[-1]['title']})이 걸렸는데 금액에 못 씀 — {e['amount_basis']}")
 
     # ── 들여오기 점검 ──

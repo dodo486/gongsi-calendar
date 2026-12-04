@@ -152,7 +152,7 @@ let BOOK = {rows:[], grades:{}}, ROWS = [], SRC = {rows:[]}, CAPD = {events:[], 
 let DP = null;                         // 지수배당포인트(divpoints.json)
 let IB = null;                         // 지수차 베이시스(indexbasis.json) — IB_SECONDS 마다 따로 다시 읽어 카드 머리만 고침
 const IB_SECONDS = 2;
-let QUEUE = {items:[], summary:[], counts:{money:0, all:0}};    // 배당 확인 목록(div_queue.json)
+let QUEUE = {items:[], talk:[], summary:[], counts:{money:0, all:0}};    // 배당 확인 목록(div_queue.json)
 let sideMode = "today";                // 사이드: today 오늘의 배당공시 · queue 확인 목록 · detail 상세 — 갱신 때 목록이면 다시 그림
 let HOL = new Set(), EXPD = new Set(); // 휴장일·만기일 ISO 날짜 — 캘린더 날짜 빨간 글자·노란 별표
 let calendar;
@@ -400,6 +400,14 @@ function renderQueue(){   // 확인 목록 — 사람이 볼 재료 예외만, �
   const f2 = v => Number(v||0).toFixed(2);
   let h = `<div class="divlist"><div class="lh">🔎 확인 목록 — 돈 영향 있는 줄 ${QUEUE.counts.money} · 전체 ${QUEUE.counts.all} <span style="font-weight:400;color:var(--muted);font-size:11px">· ${esc(QUEUE.generated_at||"")}</span></div>
     <div class="dpm">확인 안 된 재료가 걸린 포인트: ${QUEUE.summary.map(m=>`${esc(m.index)} ${esc(m.month)} ${f2(m.open)}/${f2(m.total)}pt`).join(" · ")}</div>`;
+  const talk = (QUEUE.talk || []).filter(x=> x.gap && matchQ(x));
+  h += `<div class="lh">🗣 토의 — 우리 배당 vs 컨센 ${talk.length}건 <span style="font-weight:400;color:var(--muted);font-size:11px">· 차이 × 돈 영향 순</span></div>`;
+  talk.slice(0, 50).forEach(x=>{
+    h += `<div class="qi"><span class="imp">${x.impact?x.impact.toFixed(1)+"%":"-"}</span> <b>${esc(x.name)}</b> ${esc(x.fy)} ${esc(x.div_type)}
+      우리 <b>${won(x.ours)}원</b> · 컨센 ${won(x.cons)}원 · <b>${x.gap > 0 ? "+" : ""}${x.gap}%</b>
+      ${(x.assume || []).length ? `<div class="src">가정: ${x.assume.map(esc).join(" / ")}</div>` : ""}</div>`;
+  });
+  h += `<div class="lh">🔎 재료 확인</div>`;
   items.slice(0, 200).forEach((x, i)=>{
     const policy = x.item.startsWith("회사 정책");
     h += `<div class="qi" data-i="${QUEUE.items.indexOf(x)}"><span class="imp">${x.impact?x.impact.toFixed(1)+"%":"-"}</span>
@@ -481,7 +489,7 @@ function showDetail(e){
         <div class="row">📶 <b>${esc(e.headline)}</b> <span class="grade">${esc(e.grade_label)}</span></div>
         <div class="big" style="color:var(--est)">${e.per_share?won(e.per_share)+"원":"금액 미정"} <span style="font-size:13px;color:var(--muted)">/주 (예상)</span></div>
         <div class="row">💰 <span class="grade">${esc((BOOK.amount_grades[e.amount_grade] || {}).label || "")}</span>${e.amount_sure ? ` <span class="grade">[${esc(e.amount_sure)}]</span>` : ""} <span style="color:var(--muted)">${esc((BOOK.amount_grades[e.amount_grade] || {}).desc || "")}</span></div>
-        ${(e.amount_lean || []).length ? `<div class="row" style="color:var(--muted)">기댄 예상: ${e.amount_lean.map(esc).join(" · ")}</div>` : ""}
+        ${(e.amount_assume || []).length ? `<div class="row" style="color:var(--muted)">적용한 가정: ${e.amount_assume.map(esc).join(" / ")}</div>` : ""}
         <div class="row">🗓️ 예상 배당매수일(T-2) <b style="color:var(--est)">${esc(e.confirm_date||"-")}</b></div>
         <div class="row">🚫 예상 배당락일(T-1) ${esc(e.ex_date||"-")}</div>
         <div class="row">📌 예상 배당기준일 ${esc(e.record_date)} <span style="color:var(--muted)">(${esc(e.quarter)} · 결산기말·분기말 ${esc(e.quarter_end)})</span></div>
@@ -490,7 +498,8 @@ function showDetail(e){
           ${stageLadder(e)}
           ${inputsBlock(e.date_inputs)}
           <div class="ev" style="margin-top:8px">🧮 금액: ${esc(e.amount_basis||"")}</div>
-          ${e.amount_cands?`<div class="ev" style="margin-top:4px">🧮 후보: ${esc(e.amount_cands)}</div>`:""}
+          ${e.amount_band && e.amount_band.lo != null || e.amount_habit ? `<div class="ev" style="margin-top:4px">🧮 회사 정책 하한~상한 ${e.amount_band && e.amount_band.lo != null ? won(e.amount_band.lo) : ""}~${e.amount_band && e.amount_band.hi != null ? won(e.amount_band.hi) : ""} · 성향 ${e.amount_habit ? won(e.amount_habit) + "원" : "없음"}</div>` : ""}
+          ${Object.values(e.market_dps || {}).length ? `<div class="ev" style="margin-top:4px">📊 시장: ${Object.values(e.market_dps).map(m=> `${esc(m.name)} ${won(m.value)}원`).join(" · ")}</div>` : ""}
           ${e.amount_special?`<div class="ev" style="margin-top:4px">⭐ ${esc(e.amount_special)}</div>`:""}
           ${e.amount_surprise?`<div class="ev" style="margin-top:4px">📈 ${esc(e.amount_surprise)}</div>`:""}
           ${inputsBlock(e.amount_inputs)}
@@ -679,8 +688,8 @@ function exportXlsx(pick){
     }
   };
   const ws = XLSX.utils.json_to_sheet(rows);
-  const PICK = {fill:{fgColor:{rgb:"FFE699"}}, font:{bold:true}};   // 배당 범위로 고른 신호·같은 값을 낸 신호 칸(장부 xl_pick)
-  const GROUP_HEAD = {"종목": "262626", "날짜": "C55A11", "금액": "1F4E78", "신호": "375623", "SP 시세": "7030A0", "근거": "595959", "재료": "7F7F7F"};   // 묶음마다 머리줄 색 — 날짜 주황·금액 파랑은 구분 칸 색 계열과 같게
+  const PICK = {fill:{fgColor:{rgb:"FFE699"}}, font:{bold:true}};   // 우리 배당을 정한 단계 칸(장부 xl_pick)
+  const GROUP_HEAD = {"종목": "262626", "날짜": "C55A11", "금액": "1F4E78", "우리 근거": "375623", "시장": "7030A0"};   // 묶음마다 머리줄 색 — 날짜 주황·금액 파랑은 구분 칸 색 계열과 같게
   const headOf = f=> ({...HEAD, fill:{fgColor:{rgb:GROUP_HEAD[f.group]}}});
   paint(ws, (R, C)=> R===0 ? headOf(fields[C]) : fields[C].color ? {...CELL, ...COLOR[fields[C].color](picked[R-1]), font:{bold:true}}
                      : (picked[R-1].xl_pick || []).includes(fields[C].name) ? {...CELL, ...PICK} : CELL);
@@ -716,17 +725,14 @@ function exportXlsx(pick){
     ["날짜 구분 칸 색", "뜻 — 날짜 구분 칸에 그 회차의 날짜 구분, 메모에 공시 링크 또는 '예상 기준일 날짜 — 그 날짜를 잡은 이유'. 색은 날짜가 얼마나 확실한지"],
     ...Object.entries(G).map(([k, g])=> [g.label, g.desc, k]),
     [],
-    ["금액 구분 칸 색", "뜻 — 금액 구분 칸에 배당 범위를 가져온 신호 칸, 배당 범위 메모에 근거 문장. 색은 그 값을 낸 쪽이 얼마나 확실한지"],
+    ["금액 구분 칸 색", "뜻 — 금액 구분 칸에 우리 배당을 정한 단계, 우리 배당 메모에 근거 문장. 색은 그 값을 낸 쪽이 얼마나 확실한지"],
     ...Object.entries(A).map(([k, g])=> [g.label, g.desc, "금액:" + k]),
     ["※ 기말", "결산배당은 결산기말, 분기배당은 분기말, 중간배당은 반기말 — 구분 칸에는 그 배당종류의 말로 적힘"],
     [],
     ["칸", "뜻 — 빨간 삼각형 칸에 마우스를 올리면 근거 메모"],
-    ["노란 칸", "그 회차 배당 범위로 고른 신호와, 그와 같은 값을 낸 신호(신호 묶음 칸)"],
+    ["노란 칸", "그 회차 우리 배당을 정한 단계 칸(회사 정책 하한~상한 또는 성향)"],
     ...fields.filter(f=> f.desc).map(f=> [f.name, f.desc]),
     ["참고 공시 탭", "이 목록 종목들에 대해 배당 산출이 읽은 DART 공시 전부(2년치)와 정기보고서 배당 표 — 공시마다 읽어 낸 내용과 원문 링크"],
-    [],
-    ["해석 규칙", "뜻 — 데이터로 아직 못 정한 가정. 기본이 장부 금액, 공격이 범위 끝"],
-    ...Object.entries(BOOK.amount_logic.interpret),
     [],
     ["뽑은 범위", `${from} 이후 배당락 · 검색·시장 필터 반영 · ${new Date().toLocaleString("ko-KR")} 기준`],
   ];
@@ -734,7 +740,7 @@ function exportXlsx(pick){
   paint(gs, (R, C, v)=> {
     const row = guide[R];
     if(!row.length) return {};
-    if(row[0]==="태그" || row[0]==="날짜 구분 칸 색" || row[0]==="금액 구분 칸 색" || row[0]==="칸" || row[0]==="해석 규칙") return HEAD;
+    if(row[0]==="태그" || row[0]==="날짜 구분 칸 색" || row[0]==="금액 구분 칸 색" || row[0]==="칸") return HEAD;
     if(row[0]==="뽑은 범위") return NOTE;
     const key = String(row[2] || "");
     return C===0 ? {...WRAP, ...(key.startsWith("금액:") ? xlOf(A, key.slice(3), XL_SCALE.amount) : xlOf(G, key, XL_SCALE.date)), font:{bold:true}} : WRAP;
@@ -751,7 +757,7 @@ function exportXlsx(pick){
     ["날짜 계산", "배당락일 = 기준일 T-1 영업일, 매수일 = T-2 영업일"],
     ["월물 배정", "배당락일 이후 첫 선·옵 동시만기 → 근월물·차월물"],
     ["예상 금액", BOOK.amount_logic.steps.map((x, i)=> `${i + 1}. ${x}`).join(" → ") + " — 무엇으로 구했나는 금액 구분 칸 (설명 탭)"],
-    ["금액 범위", `회사 정책 해석이 둘이면 ${Object.keys(BOOK.amount_logic.range).join("·")} (설명 탭 해석 규칙)`],
+    ["시장 배당", `${BOOK.amount_logic.market.join("·")} — 우리 배당과 따로 구해 옆 칸에 놓고, 우리−컨센 % 가 큰 회차가 토의 대상`],
     [],
     ["2. 구분 (위에서부터 먼저 걸리는 것)", "구분"],
     ...Object.values(G).map(g=> [g.rule, g.label]),
@@ -810,7 +816,7 @@ async function loadData(){
   try{ HALT = (await getJSON("halts.json")).events||[]; }catch(_){ HALT = []; }
   try{ DP = await getJSON("divpoints.json"); }catch(_){ DP = null; }
   try{ IB = await getJSON("indexbasis.json"); }catch(_){ IB = null; }
-  try{ QUEUE = await getJSON("div_queue.json"); }catch(_){ QUEUE = {items:[], summary:[], counts:{money:0, all:0}}; }
+  try{ QUEUE = await getJSON("div_queue.json"); }catch(_){ QUEUE = {items:[], talk:[], summary:[], counts:{money:0, all:0}}; }
   document.getElementById("queueBtn").textContent = `🔎 확인 목록 ${QUEUE.counts.money}`;
   let chk = null;
   try{ chk = await getJSON("dividend_check.json"); }catch(_){}

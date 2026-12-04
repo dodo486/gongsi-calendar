@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """배당 검증 — 두 가지 성적. 과거 재현: 과거 회차마다 공시 직전 사실(view)로 같은 추정을 돌려 날짜·구분·금액 적중률(금액은 작년 같은 회차 대비 방향·치우침·기준선도),
 금액은 장부와 같은 추정(predict.one)이 고른 값. 앞으로 채점: 결산 금액은 과거 컨센 이력이 없어 재현 대신 매일 장부의 예상 회차를
-store div_pred 에 쌓고(바뀐 날만), 실제 배당결정이 나온 회차마다 결정 직전 마지막 예상과 비교 — 우리 최종·컨센·신호마다 오차, 무리별 요약.
-store div_pred = {날짜: {"종목|배당종류|사업연도|분기": {per_share, pick, route, signals{신호: 원}, rules 범위가 기댄 해석 규칙, method 이력 방식, check 시장 대조에서 확인 목록에 올랐나, cons_n, policy}}}.
+store div_pred 에 쌓고(바뀐 날만), 실제 배당결정이 나온 회차마다 결정 직전 마지막 예상과 비교 — 우리 최종·컨센·값마다 오차, 무리별 요약.
+store div_pred = {날짜: {"종목|배당종류|사업연도|분기": {per_share, pick 금액을 정한 단계, signals{성향·하한·상한·cons·sp: 원}, method 성향 방식, cons_n, policy}}}.
+(12-04 전 기록의 signals 는 그때 신호 이름 — 컨센·SP 는 cons·sp 로 바꿔 둠)
 store div_pred_inputs = {"종목|배당종류|사업연도|분기": {재료 이름: [[바뀐 날, [{value, status, check, src}]]]}} — 그 회차 금액 재료표, 재료마다 바뀐 날만(없어지면 빈 목록).
 재료가 틀렸는지(쓴 순이익·주식 수·정책 줄 vs 실제)는 이 기록으로만 채점 — 네이버 추정·컨센은 과거 이력을 다시 못 받음. 설계 정본 docs/배당예측-워크플로우.md §5
 
@@ -16,7 +17,6 @@ from derive.dividend.facts import quarter_end, GROUP, TYPE_QUARTERS, dps_of, sha
 from derive.dividend.inputs import contexts, view, for_year
 from derive.dividend import predict
 from derive.dividend.date import GRADES
-from derive.dividend.amount import RANGE
 
 LEAK_YEARS = 5   # 미래 오염 시험 — 최근 이만큼 해의 6월 초(분기·중간)·12월 초(결산)
 BAD = 1000
@@ -44,7 +44,6 @@ def spoil(ctx, cut):
                                 "regular": True, "rejected": False, "fy": cut.year}]
     s["agm_records"] = ctx["agm_records"] + [cut]
     s["treasury"] = ctx["treasury"] + [{"date": cut + datetime.timedelta(days=5), "known": cut, "delta": -10 ** 9}]
-    s["buybacks"] = ctx["buybacks"] + [{"year": cut.year, "known": cut, "amount": 10 ** 15}]
     s["splits"] = ctx["splits"] + [{"date": cut, "effective": cut + datetime.timedelta(days=1), "factor": 10.0}]
     s["charter_since"] = {**{g: cut for g in GROUP.values()}, **ctx["charter_since"]}
     s["spreads"] = {k: {**q, "quote": bad(q["quote"], ("price", "bid", "ask")), "spot": q["spot"] and q["spot"] * BAD} if later(to_date(q["date"])) else q
@@ -89,6 +88,11 @@ def amount_hits(xs):
             "기준선 오차 중앙값(%)": hits([err(x["last_dps"], x) for x in based]).get("오차 중앙값(%)"),
             "특별배당 섞인 회차": sum(x["actual_special"] for x in xs)}
 
+def signals(r):
+    """한 회차의 값들 — 우리 금액을 이룬 성향·하한·상한 + 시장 값(cons·sp). 채점이 값마다 오차를 셈"""
+    return {k: v for k, v in (("성향", r.get("amount_habit")), ("하한", r.get("amount_band", {}).get("lo")), ("상한", r.get("amount_band", {}).get("hi")),
+                              *((k, m["value"]) for k, m in r.get("market_dps", {}).items())) if v is not None}
+
 def forward():
     """앞으로 채점 — 오늘 장부의 예상 회차를 기록에 더하고, 결정이 나온 회차를 결정 직전 마지막 예상과 비교 → (요약, 회차들)"""
     book, today = load_json(DIV_BOOK_PATH, {}), datetime.date.today().isoformat()
@@ -98,7 +102,7 @@ def forward():
         if r["kind"] != "est" or not r.get("per_share"):
             continue
         key, now = f"{r['code']}|{r['div_type']}|{r['fy']}|{r['q']}", {}
-        for x in r.get("amount_inputs", []):
+        for x in r.get("amount_inputs", []) + r.get("market_inputs", []):
             now.setdefault(x["item"], []).append({k: x[k] for k in ("value", "status", "check", "src")})
         inp = {item: xs[-1]["value"] for item, xs in now.items()}
         hist = mats.setdefault(key, {})
@@ -108,9 +112,8 @@ def forward():
                 h.append([today, now.get(item, [])])
                 moved = True
         snap[key] = {
-            "per_share": int(r["per_share"]), "pick": r.get("amount_pick", ""), "route": r.get("amount_route", ""),
-            "signals": {**{s["signal"]: s["value"] for s in r.get("amount_signals", [])}, **{f"범위 {k}": v for k, v in r.get("amount_range", {}).items()}},
-            "rules": r.get("amount_rules", []), "method": r.get("amount_method", ""), "cons_n": int((inp.get("컨센 기관 수") or "0곳").rstrip("곳") or 0),
+            "per_share": int(r["per_share"]), "pick": r.get("amount_pick", ""), "signals": signals(r),
+            "method": r.get("amount_method", ""), "cons_n": int((inp.get("컨센 기관 수") or "0곳").rstrip("곳") or 0),
             "policy": "회사 정책" in inp}
     if snap and (not log or log[max(log)] != snap):
         log[today] = snap
@@ -130,7 +133,7 @@ def forward():
             p, act = log[day][key], int(r["per_share"])
             err = lambda v: abs(v - act) / act * 100
             rows.append({"key": key, "name": c.get("name", ""), "decided": r["decided"], "pred_day": day, "actual": act, **p,
-                         "err": err(p["per_share"]), "cons_err": err(p["signals"]["consensus_left"]) if "consensus_left" in p["signals"] else None,
+                         "err": err(p["per_share"]), "cons_err": err(p["signals"]["cons"]) if "cons" in p["signals"] else None,
                          "sig_err": {k: err(v) for k, v in p["signals"].items()}})
     by = lambda f: {k: hits([x["err"] for x in rows if f(x) == k]) for k in sorted({f(x) for x in rows})}
     both = [x for x in rows if x["cons_err"] is not None]
@@ -139,10 +142,8 @@ def forward():
              "컨센 있던 회차": len(both), "그 회차 우리": mid([x["err"] for x in both]), "그 회차 컨센": mid([x["cons_err"] for x in both]),
              "배당 종류별": by(lambda x: x["key"].split("|")[1]),
              "컨센 기관 수별": by(lambda x: "0곳" if not x["cons_n"] else "1~2곳" if x["cons_n"] < 3 else "3곳+"),
-             "고른 경로별": by(lambda x: x["route"].split(" —")[0]), "회사 정책": by(lambda x: x["policy"]),
-             "해석 규칙별": {rule: {v: hits([x["sig_err"][f"범위 {v}"] for x in rows if rule in x.get("rules", [])]) for v in RANGE}
-                         for rule in sorted({r for x in rows for r in x.get("rules", [])})},
-             "신호별": {s: hits([x["sig_err"][s] for x in rows if s in x["sig_err"]]) for s in sorted({s for x in rows for s in x["sig_err"]})}}, rows)
+             "고른 단계별": by(lambda x: x["pick"]), "회사 정책": by(lambda x: x["policy"]),
+             "값별": {s: hits([x["sig_err"][s] for x in rows if s in x["sig_err"]]) for s in sorted({s for x in rows for s in x["sig_err"]})}}, rows)
 
 def replay(ctxs):
     """과거 재현 — 공시로 정한 회차마다 공시 직전 사실(view)로 장부와 같은 추정(predict.one)"""
@@ -170,7 +171,7 @@ def replay(ctxs):
                          "err_alt": {k: abs((to_date(x) - r["record"]).days) for k, x in p["alt"].items()},
                          "month_ok": month(pex) == month(aex), "cond": p["cond"],
                          "actual_dps": int(r["dps"]) if r["dps"] else None,
-                         "actual_special": bool(r["special"]), "sig_dps": {c["signal"]: c["value"] for c in p["amount_signals"]}, "pred_dps": int(p["per_share"]) if p["per_share"] else None,
+                         "actual_special": bool(r["special"]), "sig_dps": signals(p), "pred_dps": int(p["per_share"]) if p["per_share"] else None,
                          "last_dps": last and last / share_factor(v["splits"], quarter_end(r["fy"] - 1, r["q"], c["acc"]), r["record"]),
                          "fy": r["fy"], "pick": p["amount_pick"],
                          "charter": (c["charter"].get(GROUP[r["type"]]) or {}).get("v", ""),

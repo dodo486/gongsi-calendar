@@ -15,7 +15,8 @@ from derive.dividend.facts import quarter_owner, pattern, cons_of, policy_text
 from derive.dividend.inputs import contexts, view, for_date
 from derive.dividend import predict
 from derive.dividend.date import GRADES, TAGS, END_WORD, FLOAT_FROM, judge, ladder, grade_out
-from derive.dividend.amount import AMOUNT_GRADES, SIGNALS, NAMES, INTERPRET, RANGE, VIEWS, STEPS
+from derive.dividend.amount import AMOUNT_GRADES, PICKS, STEPS
+from derive.dividend.market import SOURCES
 
 FILED_DAYS = 90   # 공시 회차는 최근 접수분만 (지난 회차는 companies 이력)
 
@@ -31,17 +32,14 @@ XL_ID = [   # 엑셀 칸 (이름, 묶음, 뜻, 색 기준 date·amount, 폭, 값
     ("날짜 구분", "날짜", "그 회차의 날짜가 얼마나 확실한지 — 설명 탭 날짜 구분 표, 칸 색도 그 표. 메모에 날짜 근거·사례", "date", 34, lambda r: r["grade_label"],
      lambda r: r.get("basis_text", "") + (f"\n\n사례: {r['case']}" if r.get("case") else "")),
 ]
-XL_SIGNALS = ("stated", "history", "high_div", "consensus_left", "spread", "payout_eps")   # 신호 칸 순서 = 금액 구분 순서(회사 → 이력) → 참고(고배당 유지·컨센·SP·성향×이익)
 
 
-def _signal_memo(ex, rules, inputs):
-    """신호 칸 엑셀 메모 — ■ 쓴 정책 / ■ 계산(기본·공격) / ■ 읽었지만 계산에 안 쓴 정책 / ■ 쓴 재료. 값과 출처는 ':'·괄호, '−'는 빼기에만"""
+def _signal_memo(ex, inputs):
+    """근거 칸 엑셀 메모 — ■ 쓴 정책 / ■ 계산 / ■ 읽었지만 계산에 안 쓴 정책 / ■ 쓴 재료. 값과 출처는 ':'·괄호, '−'는 빼기에만"""
     num = lambda xs: [f"{i}) {s}" for i, s in enumerate(xs, 1)]
     seen = lambda p: f"\n  확인: {p['check']} — {p['note']}" if p.get("note") and p.get("check") in ("리서치 확인", "사람 확인") else ""   # 리서치·사람이 정한 근거
     parts = [["■ 쓴 정책"] + [f"{p['src']}\n  원문: \"{p['quote']}\"\n  읽은 값: {p['read']}{seen(p)}" for p in ex.get("used", [])]] if ex.get("used") else []
-    if ex.get("aggr_steps"):
-        parts += [["■ 기본"] + num(ex["steps"]), [f"■ 공격 (해석: {' · '.join(rules)})"] + num(ex["aggr_steps"])]
-    elif ex.get("steps"):
+    if ex.get("steps"):
         parts += [["■ 계산"] + num(ex["steps"])]
     if ex.get("skipped"):
         parts += [["■ 읽었지만 계산에 안 쓴 정책"] + [f"· {p['read']}: {p['why']}\n  ({p['src']}){seen(p)}" for p in ex["skipped"]]]
@@ -142,7 +140,7 @@ def build():
         if r.get("amount_src") == "예상" and (g := s.get(r.get("amount_pick")) or s.get("전체")):
             v = int(r["per_share"])
             r["amount_spread"] = {"lo": round(v * (1 + g["lo"])), "hi": round(v * (1 + g["hi"])), "n": g["n"], "q": g["q"],
-                                  "of": NAMES[r["amount_pick"]] if r.get("amount_pick") in s else f"{r['div_type']} 전체"}
+                                  "of": PICKS[r["amount_pick"]] if r.get("amount_pick") in s else f"{r['div_type']} 전체"}
         t, g = r.get("div_type", ""), GRADES[r["grade"]]
         r["id"] = f"{r['code']}|{t}|{r['record_date']}"
         r["mktcap"] = round(cap[r["code"]] / 1e8) if r["code"] in cap else None   # 억원
@@ -163,43 +161,40 @@ def build():
         r["marks"] = [{"type": k, "date": r["confirm_date" if k == "buy" else "ex_date"], "group": n,
                        "title": f"{n} {r['name']} {money} {r['grade_label']}"} for k, n in names.items()]
     rows.sort(key=lambda r: (r["ex_date"], r["name"]))
-    ends = [k for k in RANGE if k != VIEWS[0]]   # 범위 끝(보수·공격) — 장부 금액(기본)과 다를 때만 범위로
-    sig_col = lambda k: f"{NAMES[k]}(원)"   # 신호 값 칸 이름
-    types = {s.__name__: t for s, t in SIGNALS}
     per = lambda r: int(r["per_share"]) if str(r.get("per_share") or "").isdigit() else ""
-    xl = XL_ID + [("배당 범위(원)", "금액", f"우리 예상 금액 — 해석이 갈리면 {'~'.join(ends)}. 메모에 근거·범위 끝이 나온 이유·특별배당·실적 서프라이즈 가능성", None, 16,
-                   lambda r: "~".join(f"{g[k]:,}" for k in ends) if (g := r.get("amount_range")) and any(g[k] != g[VIEWS[0]] for k in ends) else per(r),
-                   lambda r: "\n\n".join(x for x in (r.get("amount_basis"), *(f"{k} {r['amount_range'][k]:,}원 — {w}" for k, w in r.get("amount_range_why", {}).items() if w),
-                                                     r.get("amount_special"), r.get("amount_surprise")) if x)),
-                  ("예상 오차 범위(원)", "금액", "예상 금액에 과거 재현 오차 폭(같은 근거로 고른 과거 회차의 실제 ÷ 예상 분위)을 씌운 범위 — 메모에 몇 회차의 몇 % 분위인지", None, 16,
+    used = lambda r, k: [x for x in r.get("amount_inputs", []) if x["item"] != "회사 정책" and x["item"] in r.get("amount_explain", {}).get(k, {}).get("uses", [])]
+    mk = lambda r, k: r.get("market_dps", {}).get(k, {})
+    gap = lambda r: round((per(r) / c - 1) * 100) if per(r) and (c := mk(r, "cons").get("value")) else ""
+    xl = XL_ID + [("우리 배당(원)", "금액", "우리 예상 금액 — 회사 정책 하한~상한 안의 성향 값. 메모에 근거·특별배당·실적 서프라이즈 가능성", None, 12, per,
+                   lambda r: "\n\n".join(x for x in (r.get("amount_basis"), r.get("amount_special"), r.get("amount_surprise")) if x)),
+                  ("예상 오차 범위(원)", "금액", "예상 금액에 과거 재현 오차 폭(같은 단계로 정한 과거 회차의 실제 ÷ 예상 분위)을 씌운 범위 — 메모에 몇 회차의 몇 % 분위인지", None, 16,
                    lambda r: f"{g['lo']:,}~{g['hi']:,}" if (g := r.get("amount_spread")) else "",
                    lambda r: f"과거 재현 {g['of']} {g['n']}회차의 실제 ÷ 예상 {g['q'][0]}~{g['q'][1]}% 분위 — 과거 {g['q'][1] - g['q'][0]}%가 이 폭 안" if (g := r.get("amount_spread")) else ""),
-                  ("금액 구분", "금액", "배당 범위를 가져온 신호 칸(노란 칸) — 색은 그 값을 낸 쪽의 확실도(설명 탭 금액 구분 표). 메모에 그 확실도 뜻", "amount", 20,
-                   lambda r: f"[{r.get('amount_sure') or AMOUNT_GRADES[r['amount_grade']]['tag']}] {NAMES[r['amount_pick']] if r.get('amount_pick') else r['amount_grade']}" if r.get("amount_grade") in AMOUNT_GRADES else "",
-                   lambda r: "\n".join([AMOUNT_GRADES.get(r.get("amount_grade"), {}).get("desc", "")] + (["■ 기댄 예상"] + r["amount_lean"] if r.get("amount_lean") else [])))] \
-        + [(sig_col(k), "신호", f"{NAMES[k]} 신호({'·'.join(types[k])})가 낸 이번 회차 금액 그대로(우리 단위 맞추기·바닥 전) — 배당 범위로 고른 신호와 그와 같은 값을 낸 신호는 칸을 칠함. "
-                                 "해석이 갈린 신호는 기본~공격. 메모에 근거와 쓴 재료", None, 12,
-            lambda r, k=k: f"{v:,}~{a:,}" if (a := r.get("amount_raw_aggr", {}).get(k)) and (v := r["amount_raw"].get(k)) is not None
-                           else f"~{a:,}" if a else r.get("amount_raw", {}).get(k, ""),
-            lambda r, k=k: _signal_memo(r.get("amount_explain", {}).get(k, {}), r.get("amount_rules", []),
-                                        [x for x in r.get("amount_inputs", []) if x["item"] != "회사 정책"
-                                         and any(x["item"].startswith(i) for i in r.get("amount_explain", {}).get(k, {}).get("uses") or [])]))
-           for k in XL_SIGNALS]
+                  ("금액 구분", "금액", "우리 배당을 정한 단계(노란 칸) — 색은 그 값을 낸 쪽의 확실도(설명 탭 금액 구분 표). 메모에 그 확실도 뜻", "amount", 20,
+                   lambda r: f"[{r.get('amount_sure') or AMOUNT_GRADES[r['amount_grade']]['tag']}] {PICKS[r['amount_pick']] if r.get('amount_pick') else r['amount_grade']}" if r.get("amount_grade") in AMOUNT_GRADES else "",
+                   lambda r: AMOUNT_GRADES.get(r.get("amount_grade"), {}).get("desc", "")),
+                  ("적용한 가정", "금액", "우리 배당이 기댄 가정 — 회사가 밝히지 않았는데 우리가 그렇다고 본 것(과거 재현으로 살린 것만)", None, 40,
+                   lambda r: " / ".join(r.get("amount_assume", [])), None),
+                  ("회사 정책 하한~상한(원)", "우리 근거", "회사가 약속한 금액·비율로 계산한 이번 회차 하한~상한(해석 없음). 메모에 쓴 정책·계산·안 쓴 정책", None, 14,
+                   lambda r: (f"{b['lo']:,}" if b.get("lo") is not None else "") + ("" if b.get("lo") == b.get("hi") else "~" + (f"{b['hi']:,}" if b.get("hi") is not None else ""))
+                   if (b := r.get("amount_band")) else "",
+                   lambda r: _signal_memo(r.get("amount_explain", {}).get("policy", {}), used(r, "policy"))),
+                  ("성향(원)", "우리 근거", "회사 배당 성향으로 본 이번 회차 값(자르기·단위 맞추기 전). 메모에 계산", None, 12,
+                   lambda r: r.get("amount_habit") or "", lambda r: _signal_memo(r.get("amount_explain", {}).get("habit", {}), used(r, "habit")))] \
+        + [(f"{name}(원)", "시장", f"시장 배당 — {name}(우리 배당과 따로 구함). 메모에 근거", None, 12,
+            lambda r, k=k: mk(r, k).get("value", ""), lambda r, k=k: mk(r, k).get("basis", "")) for k, (name, _, _) in SOURCES.items()] \
+        + [("우리−컨센(%)", "시장", "우리 배당이 컨센보다 몇 % 큰가(−면 작음) — 차이가 큰 회차가 토의 대상", None, 10, gap, None)]
     for r in rows:
         r["xl"] = {name: get(r) for name, *_, get, _ in xl}
         r["xl_memo"] = {name: m for name, *_, note in xl if note and (m := note(r))}   # 엑셀 셀 메모 — 그 값의 근거
-        src = r.get("amount_from", [])
-        raw = r.get("amount_raw", {})
-        vals = {raw[k] for k in src if k in raw}
-        r["xl_pick"] = [sig_col(k) for k in XL_SIGNALS if k in src or raw.get(k) in vals]   # 배당 범위를 낸 신호 칸 + 같은 값을 낸 신호 칸 — 엑셀이 칠함
+        r["xl_pick"] = ["성향(원)" if r.get("amount_pick") == "habit" else "회사 정책 하한~상한(원)"] if r.get("amount_pick") else []   # 우리 배당을 정한 단계 칸 — 엑셀이 칠함
 
     today = today.isoformat()
     nxt = next((d for d in exps if d > today), "")
     payload = {"generated_at": stamp(), "today": today,
                "tags": TAGS, "amount_grades": AMOUNT_GRADES,
                "fields": [{"name": n, "group": g, "desc": d, "color": c, "width": w} for n, g, d, c, w, _, _ in xl],
-               "amount_logic": {"signals": [{"name": NAMES[s.__name__], "types": types} for s, types in SIGNALS], "interpret": {k: v["desc"].format(**v) for k, v in INTERPRET.items()},
-                                "range": RANGE, "steps": STEPS},
+               "amount_logic": {"steps": STEPS, "picks": PICKS, "market": [name for name, _, _ in SOURCES.values()]},
                "grades": {k: {**g, **{f: g[f].format(end="기말") for f in ("label", "desc", "rule")}} for k, g in GRADES.items()}, "next_expiry": nxt,
                "today_ids": [r["id"] for r in rows if r["kind"] == "div" and r.get("rcept_dt") == ymd(today)],
                "upcoming_ids": [r["id"] for r in rows if r["kind"] == "div" and today < r["ex_date"] and (not nxt or r["ex_date"] <= nxt)],

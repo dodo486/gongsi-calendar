@@ -87,7 +87,6 @@ POLICY_YEARS = 3   # 사업연도를 안 밝힌 정책 줄 = 공시한 해부터
 NOTICE_LOOKBACK_DAYS = 45
 SPECIAL_MULT = 2
 AGM_DAYS = 90   # 상법상 정기주총 기한(결산 뒤 3개월) — 연간 배당 공개일을 모를 때
-TREASURY_FROM = 2024   # KIND 자사주 신고·체결을 받기 시작한 해
 
 def spiked(prior, v):
     """튄 값인가 — 그 전 값들 중앙의 SPECIAL_MULT 배 넘음 (특별배당·일회성 이익 판정 한 곳)"""
@@ -245,7 +244,7 @@ def contexts():
                                                          for p in got if p.get("charter") or p.get("charter_text")]}
     acc = {s: int(m) for s, m in store.load("acc_mt").items() if str(m).isdigit()}
     cons, nfin, tr, dart_sh = store.load("consensus"), store.load("naver_fin"), store.load("kind_treasury"), store.load("shares")
-    trades, moves, buybacks = {}, {}, {}
+    trades, moves = {}, {}
     for x in tr.get("trd", {}).values():
         trades.setdefault((x["code"], x["name"]), []).append((to_date(x["date"]), x["how"], x["qty"]))
     for d in tr.get("decl", {}).values():   # 자사주 신고마다: 체결된 만큼은 체결일에, 날짜 모르는 체결과 아직 남은 신고 수량은 기간 끝에 (취득 −, 처분 +)
@@ -256,8 +255,6 @@ def contexts():
         rest = d["done"] - sum(q for _, q in dated) + (d["qty"] - d["done"] if end > datetime.date.today() else 0)
         moves.setdefault(d["code"], []).extend([{"date": day, "known": day, "delta": sign * q} for day, q in dated]
                                                + ([{"date": end, "known": known, "delta": sign * rest}] if rest > 0 else []))
-        if sign < 0 and d.get("amount"):   # 신탁 계약은 신고 수량이 없음 — 계약 금액 전부
-            buybacks.setdefault(d["code"], []).append({"year": known.year, "known": known, "amount": d["amount"] * (min(d["done"] / d["qty"], 1) if d["qty"] else 1)})
     hd, kd = {}, {}
     for r in store.load("kind_highdiv").values():
         if "gone" not in r:
@@ -306,7 +303,7 @@ def contexts():
                     "share_counts": counts,
                     "earn": earn.get(s, []), "high_div": hd.get(s, {}),
                     "nfin": {k: {**r, "seen": to_date(r["seen"])} for k, r in nfin.get(s, {}).items()},
-                    "treasury": sorted(moves.get(s, []), key=lambda m: m["date"]), "buybacks": buybacks.get(s, []),
+                    "treasury": sorted(moves.get(s, []), key=lambda m: m["date"]),
                     "spreads": spreads.get(s, {})})
     return out
 

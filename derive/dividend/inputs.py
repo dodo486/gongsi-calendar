@@ -3,30 +3,32 @@
 
 contexts() → 종목마다 사실 + 정책 목록(사람 판정 반영). view(ctx, cut) = cut 전까지 알던 것만
 samples(ctxs) → 수집대상 전체 표본 — date.learn 이 통계로 바꿈
-for_date(ctx, t, fy, q) · for_amount(ctx, t, fy, rec, today, year) → {"v": 계산용 값, "table": 사람용 줄}
+for_date(ctx, t, fy, q) → {"v": 계산용 값, "table": 사람용 줄}
+for_amount(ctx, t, fy, rec, today, year) → {"v": 우리 배당(amount) 재료, "table", "m": 시장 배당(market) 재료 — 컨센·SP, "mtable"} — 두 묶음은 서로 안 섞임
   year = for_year(ctx, fy, today) — 회차(기준일)와 상관없는 금액 재료, 종목·사업연도마다 한 번
+to_round(x, 연간 값) — 연간 → 이번 회차, 금액·시장이 같이 씀
   table 한 줄 = {item 재료 이름, value 값 글, status 있음·없음·모름·의심·안 함, check 자동·판독자 확인·판독자 다름·사람 확인, src 출처, sig 판정 열쇠}
   금액 재료가 있음이 아니거나 회사 정책이 아직 사람 확인 전이면 확인 목록(review)에 오른다."""
-import datetime, statistics
+import datetime
 from core.paths import load_json, DIV_POLICY_PATH, DIV_CHECKED_PATH, DART_VIEW
 from core.krx_cal import to_date, iso, t_minus
 from core.expiries import expiry_of
 from derive.dividend import facts
-from derive.dividend.facts import (GROUP, SEASON_DAYS, TREASURY_FROM, share_factor, paid, annual_dps, regular_dps, dps_of, last_annual, quarter_owner, shares, cons_of, owner_ni, net_income,
+from derive.dividend.facts import (GROUP, SEASON_DAYS, share_factor, paid, annual_dps, regular_dps, dps_of, last_annual, shares, cons_of, owner_ni, net_income,
                                    quarter_end, said_bases, _base, policy_sig, fact_of, policy_text)
 
-CASH_SHARE_YEARS = 3   # 총환원 중 현금배당 비율 = 최근 이만큼 사업연도 KIND 총배당금액 ÷ (총배당금액 + 자사주 취득 금액)
 FIXED_BAND = 1.01   # 고정 — 최근 3년 연간 DPS 변동이 이만큼 이내
 LINK_UP, LINK_TIMES, LINK_SHARE = 1.1, 2, 0.6   # 이익 연동 — 이익이 10% 넘게 는 해가 2번 이상이고 그중 60% 이상 해에 DPS 를 올림
-STEP_TIMES = 2   # 누진 — 최근 4년 안 깎고 이만큼 이상 올림
 HIGH_DIV = {"payout": 40, "low": 25, "grow": 1.1}   # 고배당기업 요건(조특법 §104의27) — 배당성향 payout% 이상, 또는 low% 이상 + 직전 해 총액의 grow 배 이상
                                                     # ('직전 사업연도 발생 배당소득 ≥ 2024 사업연도 발생분'은 지급 기준이라 그해 결산(다음 해 지급)의 바닥이 아님)
 
 OVERRIDE = {"올해 지배순이익": ("ni",), "작년 연간 DPS": ("prev_adj",), "작년 결산 몫": ("last_final",), "올해 이미 정한 배당": ("paid",),
-            "주식 수": ("shares",), "연간 컨센 DPS": ("cons_dps",), "현금 몫(총환원 중 배당)": ("share",)}   # 사람이 고칠 수 있는 재료 → 계산용 값 칸
+            "주식 수": ("shares",), "연간 컨센 DPS": ("cons_dps",), "현금 몫(총환원 중 배당)": ("share",)}   # 사람이 고칠 수 있는 재료 → 계산용 값 칸(v 또는 m)
+MARKET = ("cons_dps", "cons_n", "cons")   # 사업연도 재료 중 시장 재료(m) — 우리 배당 재료(v)에는 안 넣음
+ROUND_KEYS = ("t", "paid", "paid_reg", "left", "q_next")   # 회차 나누기(to_round)에 필요한 칸 — v·m 둘 다 가짐
 ITEM_OF = {"ni": "올해 지배순이익", "eps": "올해 지배순이익", "sep_eps": "올해 별도 순이익", "prev_adj": "작년 연간 DPS", "last_final": "작년 결산 몫",
-           "paid": "올해 이미 정한 배당", "shares": "주식 수", "cons_dps": "연간 컨센 DPS", "cons_n": "컨센 기관 수", "share": "현금 몫(총환원 중 배당)",
-           "pays": "과거 배당성향(3년)", "hd": "작년 고배당기업", "spread": "스프레드 시세", "policy": "회사 정책"}   # 계산용 값 칸 → 재료표 줄(금액이 꺼낸 재료 = 이 금액에 쓰인 재료)
+           "paid": "올해 이미 정한 배당", "paid_reg": "올해 이미 정한 배당", "shares": "주식 수", "share": "현금 몫(총환원 중 배당)",
+           "hd": "작년 고배당기업", "policy": "회사 정책"}   # 계산용 값 칸 → 재료표 줄(금액이 꺼낸 재료 = 이 금액에 쓰인 재료)
 
 
 def contexts():
@@ -95,7 +97,6 @@ def view(ctx, cut):
     v["charter_since"] = {g: d for g, d in ctx["charter_since"].items() if d < cut}
     v["splits"] = [x for x in ctx["splits"] if x["date"] < cut]
     v["treasury"] = [x for x in ctx["treasury"] if x["known"] < cut]
-    v["buybacks"] = [x for x in ctx["buybacks"] if x["known"] < cut]
     v["nfin"] = {k: r for k, r in ctx["nfin"].items() if r["seen"] < cut}
     v["results"] = [x for x in ctx["results"] if x["known"] < cut]
     v["cons"] = [x for x in ctx["cons"] if x["date"] < cut]
@@ -136,10 +137,10 @@ def since_of(r, date):
 def policy(ctx, fy):
     """사업연도 fy 에 걸린 정책 줄 {(kind, slot, base): 줄} — 같은 칸은 사람 줄 > 리서치 줄이 이기고, 그다음 회사가 처음 정한 때(since)가 늦은 것 —
     해마다 내는 보고서가 옛 정책을 다시 적어도 새 정책을 못 덮음(같은 때면 공시가 늦은 것, 같은 날이면 접수번호 뒤 = 정정).
-    상한만 있는 줄("최대 배당성향 40%", "총 주주환원 최대 5천억")은 수준이 아니라 칸을 다투지 않음 — 현금배당 총액만 상한이 범위로 쓰임"""
-    rows = sorted((p for p in ctx["policies"] if p["fy"][0] <= fy <= p["fy"][1] and (p["kind"] == "cash" or p.get("lo") is not None)),
+    상한만 있는 줄("최대 배당성향 40%", "현금배당 최대 110조")은 하한 줄과 칸을 다투지 않음(따로 칸) — 둘 다 회사가 약속한 끝"""
+    rows = sorted((p for p in ctx["policies"] if p["fy"][0] <= fy <= p["fy"][1] and (p.get("lo") is not None or p.get("hi") is not None)),
                   key=lambda p: (p["by"].startswith("사람"), p["by"].startswith("리서치"), p.get("since", p["date"]), p["date"], p["src"]))
-    return {(p["kind"], p["slot"], p["base"] + ("|" + "·".join(p["views"]) if p.get("views") else "")): p for p in rows}   # 해석(views)이 정해진 줄은 다른 칸 — 기본 줄을 안 덮음
+    return {(p["kind"], p["slot"], p["base"] + ("|상한" if p.get("lo") is None else "")): p for p in rows}
 
 def evidence(ctx, fy):
     """이 사업연도에 결산배당이 있다고 볼 근거(문장) — 작년 결산배당, 회사 정책(배당을 할지 검토 중이면 그렇다고 붙임 — 가능성도 버리지 않음), 연간 컨센 DPS. 없으면 """""
@@ -151,9 +152,8 @@ def evidence(ctx, fy):
             else f"{iso(p['date'])} {p['title']}" + (" — 배당 실시 검토 중" if p.get("strength") == "검토" else "") if p else f"{iso(c['date'])} 연간 컨센 DPS {c['dps']:,}원" if c else "")
 
 def cash_share(ctx, fy):
-    """총주주환원(배당 + 자사주) 중 현금배당 비율 → (비율, 근거). 한 공시 안에서 그해 현금·자사주(또는 총환원·자사주) 금액을 나눠 밝혔으면
-    그 비율(가장 최근 공시, 자사주는 처음 나온 금액 — 뒤 금액은 그 안의 나눔일 수 있음), 아니면 최근 CASH_SHARE_YEARS 사업연도(KIND 자사주 수집 뒤)
-    KIND 총배당금액 ÷ (총배당금액 + 자사주 취득 금액 — KIND 신고 금액 × 체결률). → (비율, 근거, 그 비율을 밝힌 공시 접수번호 — 과거 비율이면 ""), 모르면 (None, "", "")"""
+    """총주주환원(배당 + 자사주) 중 현금배당 비율 — 한 공시 안에서 그해 현금·자사주(또는 총환원·자사주) 금액을 나눠 밝혔을 때만
+    그 비율(가장 최근 공시, 자사주는 처음 나온 금액 — 뒤 금액은 그 안의 나눔일 수 있음) → (비율, 근거, 그 공시 접수번호), 안 밝혔으면 (None, "", "")"""
     by_src = {}
     for p in ctx["policies"]:
         if p["fy"][0] <= fy <= p["fy"][1] and p["kind"] in ("cash", "budget", "buyback") and p["slot"] == "연간" and p["lo"]:
@@ -165,9 +165,7 @@ def cash_share(ctx, fy):
         if bb and g.get("budget") and g["budget"]["lo"] > bb["lo"]:
             b = g["budget"]["lo"]
             return (b - bb["lo"]) / b, f"{iso(bb['date'])} 회사가 밝힌 총환원 {b / 1e8:,.0f}억 중 자사주 {bb['lo'] / 1e8:,.0f}억", bb["src"]
-    ys = [y for y in range(max(fy - CASH_SHARE_YEARS, TREASURY_FROM), fy) if ctx["years"].get(y, {}).get("total")]
-    div, bb = sum(ctx["years"][y]["total"] for y in ys), sum(x["amount"] for x in ctx["buybacks"] if x["year"] in ys)
-    return (div / (div + bb), f"최근 {len(ys)}년 KIND 총배당 {div / 1e8:,.0f}억·자사주 취득 {bb / 1e8:,.0f}억", "") if div else (None, "", "")
+    return None, "", ""
 
 def for_date(ctx, t, fy, q):
     """한 회차의 날짜 재료 — 이번 회차 공시(기준일 안내·공고), 같은 종류 지난 회차, 정관·결정기관, 주총, 실적발표 예정일"""
@@ -218,7 +216,7 @@ def for_date(ctx, t, fy, q):
 
 def for_year(ctx, fy, today):
     """회사 × 사업연도 금액 재료 — 회차(예상 기준일)와 상관없는 것만, 종목·사업연도마다 한 번. 재무 숫자는 네이버 기업분석.
-    habit = 배당 이력 방식(불규칙·고정·이익 연동·누진·유지, 문서 2부 이력 방식 표) — 특별배당을 뺀 연간 DPS(KIND, 사업연도 말 주식 기준 분할 보정 — 비율만 봄)·지배순이익 이력으로 정함"""
+    habit = 배당 이력 방식(불규칙·고정·이익 연동·유지, 문서 2부 이력 방식 표) — 특별배당을 뺀 연간 DPS(KIND, 사업연도 말 주식 기준 분할 보정 — 비율만 봄)·지배순이익 이력으로 정함"""
     cons = ctx["nfin"].get("컨센", {}).get("v", {})
     pol = policy(ctx, fy)
     share, share_txt, share_src = cash_share(ctx, fy)
@@ -233,28 +231,25 @@ def for_year(ctx, fy, today):
     p, p_txt = paid(ctx, fy)
     h = {f: regular_dps(ctx, f) / share_factor(ctx["splits"], quarter_end(f, 4, ctx["acc"]), quarter_end(fy, 4, ctx["acc"])) for f in range(fy - 6, fy)}
     ni_by = {f: owner_ni(ctx, f)[0] for f in range(fy - 6, fy)}
-    payouts = {f: x["total"] / ni_by[f] * 100 for f in range(fy - 3, fy) if (x := ctx["years"].get(f, {})).get("total") and (ni_by[f] or 0) > 0}   # 배당성향 = KIND 총배당금액 ÷ 지배순이익(올해 EPS 와 같은 기준)
-    last3, before = [h[y] for y in range(fy - 3, fy)], [h[y] for y in range(fy - 4, fy - 1)]
+    last3 = [h[y] for y in range(fy - 3, fy)]
     up = [y for y in range(fy - 5, fy) if (ni_by.get(y) or 0) > 0 and (ni_by.get(y - 1) or 0) > 0 and ni_by[y] > LINK_UP * ni_by[y - 1]]
     habit = ({"method": "불규칙"} if not all(h[y] for y in range(fy - 4, fy)) else {"method": "고정"} if max(last3) <= min(last3) * FIXED_BAND
-             else {"method": "이익 연동"} if len(up) >= LINK_TIMES and sum(h[y] > h[y - 1] for y in up) >= LINK_SHARE * len(up)
-             else {"method": "누진", "growth": statistics.median(b / a - 1 for a, b in zip(before, last3)),
-                   "why": f"최근 3년 연간 {' → '.join(f'{v:,.0f}' for v in [h[fy - 4]] + last3)}원"}
-             if all(b >= a for a, b in zip(before, last3)) and sum(b > a for a, b in zip(before, last3)) >= STEP_TIMES else {"method": "유지"})
+             else {"method": "이익 연동"} if len(up) >= LINK_TIMES and sum(h[y] > h[y - 1] for y in up) >= LINK_SHARE * len(up) else {"method": "유지"})
     hd = ctx["high_div"].get(fy - 1)
     return {"hd": {**hd, "last": annual_dps(ctx, fy - 1) / share_factor(ctx["splits"], quarter_end(fy - 1, 4, ctx["acc"]), quarter_end(fy, 4, ctx["acc"]))}   # 작년 연간 총액(특별 포함) — 고배당 요건은 다 합친 배당
-            if hd and hd["known"] <= today else None, "fy": fy, "pol": pol, "now": now, "payouts": payouts, "pays": list(payouts.values()), "ni_by": ni_by, "habit": habit,
+            if hd and hd["known"] <= today else None, "fy": fy, "pol": pol, "now": now, "ni_by": ni_by, "habit": habit,
             "sep": net_income(ctx, fy, "별도"), "cons": cons, "cons_n": cons.get("기관수", 0),
             "cons_dps": c_dps, "cons_q": [x for x in ctx["cons"] if "quarter" in x],
             "share": share, "share_txt": share_txt, "share_src": share_src,
-            "last_final": dps_of(ctx, fy - 1, 4), "per_year": len(quarter_owner(ctx["rounds"])[1]) or 1, "paid": p or 0, "paid_known": p is not None,
+            "last_final": dps_of(ctx, fy - 1, 4), "paid": p or 0, "paid_known": p is not None,
             "paid_txt": p_txt, "paid_reg": (p or 0) - sum(r["special"] for r in ctx["rounds"] if r["fy"] == fy and r["type"] != "결산배당"),   # 이미 정한 배당 중 정규 몫 — 정규 기준 값(이력)에서 뺌
             "special_seen": any(r["special"] for r in ctx["rounds"]),
             "evidence": evidence(ctx, fy), "asof": today}
 
 def for_amount(ctx, t, fy, rec, today, year):
     """한 회차의 금액 재료 = 사업연도 재료(year = for_year) + 회차 재료(주식 수·분할 보정은 예상 기준일 rec 기준). 회차 원본은 넘기지 않고 쓸 사실만 여기서 정함.
-    순이익은 지배순이익(ni, facts.owner_ni) 하나 — EPS 는 ni ÷ 주식 수(사람이 고친 값 반영 뒤)"""
+    순이익은 지배순이익(ni, facts.owner_ni) 하나 — EPS 는 ni ÷ 주식 수(사람이 고친 값 반영 뒤).
+    시장 재료(m — 배당 컨센·선물 스프레드)는 우리 배당 재료(v)에 안 넣음 — 회차 나누기에 필요한 칸(ROUND_KEYS)만 둘이 같이 가짐"""
     sh, sh_txt = shares(ctx, rec)
     ni, ni_txt, ni_guess = owner_ni(ctx, fy, sh)
     (sep, sep_txt, _, sep_guess), cons, pol = year["sep"], year["cons"], year["pol"]
@@ -279,7 +274,7 @@ def for_amount(ctx, t, fy, rec, today, year):
     last_adj = share_factor(ctx["splits"], quarter_end(fy - 1, 4, ctx["acc"]), rec)
     reg_now = max(now_reg, key=lambda r: r["q"], default=None)
     done = max((r["q"] for r in rounds if r["fy"] == fy and r["dps"]), default=0)
-    v = {**year, "t": t, "sep": sep, "sep_txt": sep_txt, "ni": ni, "ni_txt": ni_txt,
+    v = {**{k: x for k, x in year.items() if k not in MARKET}, "t": t, "sep": sep, "sep_txt": sep_txt, "ni": ni, "ni_txt": ni_txt,
          "prev_adj": last_annual(ctx, fy, rec), "last_adj": last_adj,
          "reg_now": reg_now, "reg_last": reg_last,
          "left": max(len({q for q in {r["q"] for r in rounds if r["fy"] == fy - 1 and r["dps"]} | {4}
@@ -288,29 +283,30 @@ def for_amount(ctx, t, fy, rec, today, year):
          "last_dps": next((int(r["dps"]) for r in reversed(rounds) if r["dps"]), 0), "shares": sh,
          "q_next": next((int(r["dps"]) / r["adj"] for r in reversed(regular) if r["type"] != "결산배당"), 0),   # 남은 분기·중간 예상 = 직전 분기·중간 정규 금액 유지
          "policy": {k: {**r, "adj": (a := share_factor(ctx["splits"], r["date"], rec)), **({"lo": r["lo"] and r["lo"] / a, "hi": r["hi"] and r["hi"] / a} if k[0] == "dps" else {}),
-                        **year["now"].get(k, {})} for k, r in pol.items()},   # 주당 금액 정책은 그 뒤 분할·병합을 여기서 한 번 보정
-         "spread": spread}
+                        **year["now"].get(k, {})} for k, r in pol.items()}}   # 주당 금액 정책은 그 뒤 분할·병합을 여기서 한 번 보정
+    m = {**{k: year[k] for k in MARKET}, "spread": spread}
     fixed = {item: val for (f, item), val in ctx["overrides"].items() if f == fy}
     for item, val in fixed.items():   # 사람이 확인 목록에서 고친 값이 자동 값을 대신함
         for k in OVERRIDE[item]:
-            v[k] = {"date": datetime.date.today(), "dps": val} if k == "cons_dps" else val
+            (m if k in m else v)[k] = {"date": datetime.date.today(), "dps": val} if k == "cons_dps" else val
+    if "현금 몫(총환원 중 배당)" in fixed:
+        v["share_src"], v["share_txt"] = "사람", "사람(확인 목록)"
+    m.update({k: v[k] for k in ROUND_KEYS})
     v["eps"] = v["ni"] / v["shares"] if v["ni"] is not None and v["shares"] else 0
     v["sep_eps"] = v["sep"] / v["shares"] if v["sep"] and v["sep"] > 0 and v["shares"] else 0
     v["eps_txt"] = f"{v['ni_txt'] or '사람이 고친 값'} ÷ {v['shares'] / 1e8:,.2f}억주" if v["eps"] else ""
     v["guess"] = {item: why for item, why in (   # 재료 중 아직 확정이 아닌 것(예상분) — 이 재료에 기댄 금액은 [예상]
-        ("올해 지배순이익", ni_guess), ("올해 별도 순이익", sep_guess), ("연간 컨센 DPS", "증권사 예상(네이버 컨센)"),
-        ("주식 수", f"예상 기준일까지 남은 자사주 신고 {abs(sum(m['delta'] for m in ahead)):,.0f}주를 기간 끝에 넣음" if ahead else ""),
-        ("현금 몫(총환원 중 배당)", "과거 현금·자사주 비율을 올해에 가정" if v["share"] is not None and not v["share_src"] else "")) if why and item not in fixed}
+        ("올해 지배순이익", ni_guess), ("올해 별도 순이익", sep_guess),
+        ("주식 수", f"예상 기준일까지 남은 자사주 신고 {abs(sum(a['delta'] for a in ahead)):,.0f}주를 기간 끝에 넣음" if ahead else "")) if why and item not in fixed}
     def row(item, value, status, src="", check="자동", sig=""):
         sig = sig or f"{item}|{value}"   # 값이 바뀌면 열쇠도 바뀌어 다시 확인
         man = item in fixed or sig in ctx["human_sigs"]
         return {"item": item, "value": value, "status": "있음" if item in fixed else status, "check": "사람 확인" if man else check,
                 "src": "사람(확인 목록)" if item in fixed else src, "sig": sig}
-    c_dps, ni, eps, sh, share, payouts, known_p = v["cons_dps"], v["ni"], v["eps"], v["shares"], v["share"], year["payouts"], year["paid_known"]
+    c_dps, ni, eps, sh, share, known_p = m["cons_dps"], v["ni"], v["eps"], v["shares"], v["share"], year["paid_known"]
     table = [
         row("올해 지배순이익", f"{ni / 1e8:,.0f}억" + (f"(주당 {eps:,.0f}원)" if eps else "") if ni is not None else "", "있음" if ni is not None else "모름", ni_txt),
         row("올해 별도 순이익", f"{sep / 1e8:,.0f}억" if sep is not None else "", "있음" if sep is not None else "모름", sep_txt),
-        row("과거 배당성향(3년)", " · ".join(f"{y} {x:.1f}%" for y, x in payouts.items()), "있음" if len(payouts) == 3 else "모름" if payouts else "없음", "KIND 총배당금액 ÷ 지배순이익"),
         row("작년 연간 DPS", f"{v['prev_adj']:,.0f}원" if v["prev_adj"] else "", "있음" if v["prev_adj"] else "없음", "KIND 배당정보·공시 회차"),
         row("작년 고배당기업", f"{fy - 1} 지정(배당성향 {v['hd']['payout']:g}%·증가 {v['hd']['growth']:g}%) · {fy - 1} 연간 {v['hd']['last']:,.0f}원"
             if v["hd"] else "", "있음" if v["hd"] else "없음", "KIND 고배당기업 현황 · KIND 배당정보(특별 포함 총액)"),
@@ -318,11 +314,13 @@ def for_amount(ctx, t, fy, rec, today, year):
             "결산 공시 회차·KIND 배당정보"),
         row("올해 이미 정한 배당", f"{v['paid']:,.0f}원" if known_p else "", "있음" if known_p else "모름", year["paid_txt"]),
         row("주식 수", f"{sh / 1e8:,.2f}억주" if sh else "", "있음" if sh else "없음", sh_txt),
+    ]
+    mtable = [
         row("스프레드 시세", f"{spread['near'][2:]}-{spread['far'][2:]} {spread['how']} {spread['price']:,.0f}원 · 거래 {spread['volume']:,.0f}계약 · 기초자산 {spread['spot']:,.0f}원 · 금리 {spread['rate']:g}%"
             if spread else "", "있음" if spread else "없음", f"시세 허브 {spread['date']} {spread['at']} · 금리 고시 {spread['rate_day']}" if spread
             else "배당락일이 근월물·차월물 만기 사이가 아님" if not sq else "차월물 − 근월물 스프레드에 오늘 체결·양쪽 호가 없음"),
         row("연간 컨센 DPS", f"{c_dps['dps']:,.0f}원" if c_dps else "", "있음" if c_dps else "없음", f"네이버 {iso(c_dps['date'])}" if c_dps else "네이버"),
-        row("컨센 기관 수", f"{v['cons_n']}곳" if cons else "", "있음" if cons else "없음", f"네이버 기업분석 {cons['기준일']}" if cons else "네이버 기업분석"),
+        row("컨센 기관 수", f"{m['cons_n']}곳" if cons else "", "있음" if cons else "없음", f"네이버 기업분석 {cons['기준일']}" if cons else "네이버 기업분석"),
     ]
     if any(k[0] in ("return", "budget") for k in pol):
         table.append(row("현금 몫(총환원 중 배당)", f"{share:.0%}" if share is not None else "", "있음" if share is not None else "없음", v["share_txt"]))
@@ -333,4 +331,10 @@ def for_amount(ctx, t, fy, rec, today, year):
                       **({"fix": fx, "fix_text": policy_text([fx])} if fx else {})})
     for r in table:
         r.update({"guess": v["guess"][r["item"]]} if r["item"] in v["guess"] else {})
-    return {"v": v, "table": table}
+    return {"v": v, "table": table, "m": m, "mtable": mtable}
+
+def to_round(x, value, regular=False):
+    """연간 값 → 이번 회차 금액(회차 나누기, 이미 정한 배당을 빼는 유일한 곳). 결산 = 연간 − 올해 이미 정한 배당 − 남은 분기·중간 예상(직전 분기·중간 금액 유지),
+    분기·중간 = (연간 − 이미 정한 배당) ÷ 남은 회차 수. regular = 정규 기준 값(성향)이라 이미 정한 배당 중 정규 몫만 뺌, 아니면 특별 포함 총액"""
+    paid = x["paid_reg"] if regular else x["paid"]
+    return value - paid - (x["left"] - 1) * x["q_next"] if x["t"] == "결산배당" else (value - paid) / x["left"]
