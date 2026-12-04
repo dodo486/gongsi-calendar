@@ -314,8 +314,8 @@ RATIO_KINDS = ("payout", "return")   # 순이익에 곱하는 비율 — 연결�
 NET_BASES = ("연결", "별도")   # 우리가 아는 분모(순이익) — 조정 이익·FCF·배당수입 등은 금액으로 못 바꿈
 
 def said_bases(rows):
-    """회사가 비율마다 밝힌 기준 {kind: 연결·별도} — 오래된 것부터 받은 정책 줄에서 마지막으로 밝힌 것"""
-    return {r["kind"]: r["base"] for r in rows if r.get("base") in NET_BASES and r["kind"] in RATIO_KINDS}
+    """회사가 비율마다 밝힌 기준 {kind: 연결·별도·조정} — 오래된 것부터 받은 정책 줄에서 마지막으로 밝힌 것(기준 안 적은 같은 비율 줄이 물려받음)"""
+    return {r["kind"]: r["base"] for r in rows if r.get("base") in NET_BASES + ("조정",) and r["kind"] in RATIO_KINDS}
 
 def _base(p, said):
     """정책 기준 — 비율만: 판독이 읽은 기준(연결·별도·조정) > 그 회사가 같은 비율에 밝힌 기준(said_bases) > 연결. 금액(주당·총액·고배당 표)은 기준 없음"""
