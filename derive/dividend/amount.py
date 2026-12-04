@@ -15,6 +15,7 @@ DOUBT = 0.3   # 시장 대조 — 컨센을 쓴 회차에서 우리 값이 컨�
 KEEP_PREV = 1.01   # 최소 요건 값이 직전 같은 회차 금액보다 이만큼 이내로만 크면 직전 금액(주식 수가 조금 줄어 1원 넘친 경우)
 LINK_PASS, LINK_CAP = 0.5, 0.5   # 이익 연동 배율 — 올해 이익 증가율의 절반(증가율 50%에서 자름), 이익이 줄면 그대로
 STEP_PASS = 0.5   # 누진 배율 — 최근 3년 증가율 가운데의 절반
+HIGH_DIV = (40, 25, 1.1)   # 고배당기업 요건(조특법 §104의27) — 배당성향 40% 이상, 또는 25% 이상 + 직전 해 총액보다 10% 증가
 INTERPRET = {   # 해석이 둘인 규칙 — 데이터로 아직 못 정한 가정 하나씩. 기본 = 장부 금액, 공격 = 범위 끝. 앞으로 채점(verify)이 규칙별로 어느 쪽이 맞았나 셈. 장부·엑셀은 desc 를 읽음
     "현금 몫": {"기본": False, "공격": True, "desc": "총환원 금액 공시가 현금 비율을 안 밝히면 — 기본: 과거 비율 · 공격: 전부 현금"},
     "배당수입 시점": {"기본": False, "공격": True, "desc": "자회사 배당수입 연동 총환원 — 기본: 올해 들어온 몫만 · 공격: 전부 이번에"},
@@ -27,8 +28,8 @@ RANGE = {"보수": "회사 정책을 빼고 판단한 값", "기본": "장부 �
 VIEWS = tuple(k for k in RANGE if k != "보수")   # 해석 = 범위 끝 중 회사 정책을 쓰는 둘
 STEPS = ("신호 — 이력(방식 배율)·회사 정책(해석마다)·컨센이 각자 값을 냄, 성향×이익·SP 내재배당은 참고",
          "이번 회차로(this_round) — 연간 값은 올해 이미 정한 배당을 빼고 남은 회차 수로 나눔",
-         "우리 값 — 회사가 금액을 밝혔으면 그 금액, 아니면 이력 값과 바닥(회사 정책·그해 분기·중간 금액) 중 큰 값, 직전 금액 단위로 맞춤",
-         f"시장 대조 — 믿을 만한 컨센(결산·기관 {CONS_MIN}곳 이상·{CONS_DAYS}일 안)이 있고 그 뒤 회사 공시가 없으면 컨센 — 바닥(회사 정책 계산·그해 분기·중간 금액) 아래면 바닥(우리 값과 {DOUBT:.0%} 넘게 다르면 확인 목록), 아니면 우리 값")   # 금액 단계 — 장부·엑셀은 이 표를 읽음
+         "우리 값 — 회사가 금액을 밝혔으면 그 금액, 아니면 이력 값과 바닥(회사 정책·그해 분기·중간 금액·작년 고배당기업의 요건 금액) 중 큰 값, 직전 금액 단위로 맞춤",
+         f"시장 대조 — 믿을 만한 컨센(결산·기관 {CONS_MIN}곳 이상·{CONS_DAYS}일 안)이 있고 그 뒤 회사 공시가 없으면 컨센 — 바닥(회사 정책 계산·그해 분기·중간 금액·고배당 요건) 아래면 바닥(우리 값과 {DOUBT:.0%} 넘게 다르면 확인 목록), 아니면 우리 값")   # 금액 단계 — 장부·엑셀은 이 표를 읽음
 
 
 AMOUNT_GRADES = {   # 금액 구분 = 그 숫자를 누가 냈나. 날짜 구분(date.GRADES)과 같은 태그. 장부·화면·엑셀은 이 표만 읽음
@@ -38,7 +39,7 @@ AMOUNT_GRADES = {   # 금액 구분 = 그 숫자를 누가 냈나. 날짜 구분
     "시장": {"rank": 2, "tag": "예상", "label": "[예상] 시장 컨센",
              "desc": f"믿을 만한 네이버 연간 주당배당금 컨센(결산·기관 {CONS_MIN}곳 이상·{CONS_DAYS}일 안·그 뒤 회사 공시 없음) − 올해 이미 정한 배당"},
     "우리 계산": {"rank": 3, "tag": "예상", "label": "[예상] 우리 계산",
-               "desc": "이력 방식 값(고정·이익 연동·누진·유지)과 바닥(회사 정책 비율·총환원·그해 분기 금액) 중 큰 값 — 무엇으로 했는지는 금액 근거"},
+               "desc": "이력 방식 값(고정·이익 연동·누진·유지)과 바닥(회사 정책 비율·총환원·그해 분기 금액·고배당 요건) 중 큰 값 — 무엇으로 했는지는 금액 근거"},
     "없음": {"rank": 4, "tag": "미정", "label": "[미정] 금액 없음", "desc": "쓸 근거가 없음(작년 결산을 안 했고 회사 정책·컨센도 없음 등)"},
 }
 
@@ -104,6 +105,10 @@ def policies(x, view):
     """이 해석(view)에서 쓰는 정책 줄 — 목표·검토로만 밝힌 정책은 '확정 안 된 정책' 해석이 켜진 쪽만"""
     return {k: p for k, p in x["policy"].items() if (p.get("strength") not in UNSURE or INTERPRET["확정 안 된 정책"][view]) and view in p.get("views", (view,))}
 
+def ratio_cap(x):
+    """순이익 × 비율 금액의 상한 — 작년 DPS·연간 컨센 DPS 중 큰 값의 SPECIAL_MULT 배, 넘으면 일회성 이익(둘 다 없으면 0 = 검사 안 함)"""
+    return SPECIAL_MULT * max(x["prev_adj"], x["cons_dps"]["dps"] if x["cons_dps"] else 0)
+
 def policy_levels(x, view):
     """1단계 — 이 사업연도 정책 줄 하나하나를 해석 view(INTERPRET)로 금액으로 → [{role, value, per, why, steps, pol, floor}], level 줄은 rules = 이 줄이 기대는 해석 규칙.
     role: exact 회사가 정한 금액 · level 정책으로 계산한 연간 금액(최소 주당 금액도 — 확정·약속한 최소는 estimate 에서 바닥으로도 씀) · range 현금 총액 범위(value = (하한, 상한))
@@ -114,7 +119,7 @@ def policy_levels(x, view):
     별도 기준 정책은 별도 순이익(facts.net_income — 연간 실적 > 분기 실적 + 남은 분기 추정·작년 같은 분기) ÷ 주식 수.
     분모가 순이익(연결·별도)이 아닌 비율 정책은 금액으로 안 바꿈(조정 이익만 '조정 이익' 해석이 켜진 쪽에서 순이익으로 근사, FCF·배당수입 등은 데이터 없음)"""
     pol, sh, prev, eps, out = policies(x, view), x["shares"], x["prev_adj"], x["eps"], []
-    cap = SPECIAL_MULT * max(prev, x["cons_dps"]["dps"] if x["cons_dps"] else 0)
+    cap = ratio_cap(x)
     share, share_txt = x["share"], x["share_txt"]
     told_cash = any(kind == "cash" and slot == "연간" for kind, slot, _ in pol)
     same_plan = lambda p: told_cash and x["share_src"] == p["src"]   # 현금 총액이 이 총환원과 같은 계획
@@ -198,8 +203,6 @@ def policy_levels(x, view):
                                       + (" (전부 현금으로 봄)" if cash else f" × 현금 몫 {share:.0%}") + f" ÷ {shares} = {value:,.0f}원" + told(slot, value)]})
         elif kind == "buyback":
             skip(p, "자사주 매입 — 배당 아님")
-        elif kind == "high_div":
-            skip(p, "고배당기업 해당 여부 공시 — 금액 아님", False)
         else:
             skip(p, "결산 금액 계산에 안 쓰는 종류")
     return out
@@ -221,8 +224,15 @@ REFERENCE = ("payout_eps", "spread")   # 참고 신호 — 보여 주고 채점�
 
 # ── 최소 의견 — "이 금액 아래로는 안 줌". 재료만 읽음, 어디에 씌울지는 판단부 ──
 def round_floor(x):
-    """결산 몫 바닥 [(이번 회차 금액, 이유)] — 그해 분기·중간 정규 금액(과거 분기 43회 중 0회, 중간 31회 중 3회 아래), 회사가 밝힌 최소 연간 주당을 회차로 나눈 몫"""
+    """결산 몫 바닥 [(이번 회차 금액, 이유)] — 그해 분기·중간 정규 금액(과거 분기 43회 중 0회, 중간 31회 중 3회 아래), 회사가 밝힌 최소 연간 주당을 회차로 나눈 몫,
+    작년 고배당기업이면 올해도 요건을 맞출 최소 연간 총액(2024년분 이상 + 성향 40% 또는 25%·10% 증가 중 싼 쪽)을 회차로 나눈 몫 — 비율 금액이 ratio_cap 넘으면 일회성 이익이라 안 씀"""
     out = []
+    hd, eps, cap = x["hd"], x["eps"], ratio_cap(x)
+    if hd and eps > 0:
+        need = max(hd["base"], min(HIGH_DIV[0] / 100 * eps, max(HIGH_DIV[1] / 100 * eps, hd["last"] * HIGH_DIV[2])))
+        if not (cap and need > cap) and (v := this_round(x, {"value": need, "per": "연간"})) > 0:
+            out.append((math.ceil(v), f"{x['fy'] - 1} 고배당기업 — 올해도 요건을 맞추는 연간 {need:,.0f}원(2024년분 {hd['base']:,.0f}원 이상, 성향 {HIGH_DIV[0]}% {HIGH_DIV[0] / 100 * eps:,.0f}원 "
+                                      f"또는 {HIGH_DIV[1]}%·작년 {hd['last']:,.0f}원의 {HIGH_DIV[2]:g}배 중 싼 쪽)에서 올해 이미 정한·남은 분기 몫을 뺀 {math.ceil(v):,}원 아래로 안 줌"))
     if x["reg_now"]:
         r = x["reg_now"]
         out.append((int(r["dps"]), f"올해 Q{r['q']} {r['type']} {int(r['dps']):,}원 아래로 안 줌"))
@@ -316,7 +326,7 @@ def this_round(x, c, key="value"):
 def estimate(x):
     """금액 하나 + 범위 + 표시 둘(특별배당 가능성 — 결산에서 특별배당 이력과 올해 이익 튐이 같이 켜지면, 특별 몫 금액은 과거 검증에서 오차를 키워 더하지 않음 ·
     실적 서프라이즈 가능성 — 직전 2개 분기 순이익이 발표 전 컨센 상회). STEPS 순서:
-    우리 값 = 회사가 밝힌 금액(회사정함·회사범위), 아니면 이력 값과 바닥(회사 정책 계산·그해 분기·중간 금액·회사가 밝힌 최소 주당) 중 큰 값.
+    우리 값 = 회사가 밝힌 금액(회사정함·회사범위), 아니면 이력 값과 바닥(회사 정책 계산·그해 분기·중간 금액·회사가 밝힌 최소 주당·고배당 요건) 중 큰 값.
     시장 대조 = 믿을 만한 컨센이 있고 그 뒤 회사 공시가 없으면 컨센 — 우리 값과 DOUBT 넘게 다르면 amount_check(확인 목록). 컨센 뒤 회사 공시가 있으면 우리 값.
     금액은 회사가 딱 떨어지게 주는 단위(이력 의견의 직전 금액, 없으면 마지막 공시 금액)로 맞춤(바닥에서 나온 값은 올림)"""
     t, fy, final = x["t"], x["fy"], x["t"] == "결산배당"
@@ -353,6 +363,7 @@ def estimate(x):
     h = max(raws.get("history", 0), 0)
     fit = lambda v, floor: (rl if rl and rl < v <= rl * KEEP_PREV else up(v)) if floor else next((round(v / u) * u for u in (unit, 500, 100, 50, 10, 5, 1) if u <= unit and round(v / u)), 0)   # 단위보다 작으면 더 작은 단위로
     low, low_why = max([(0, "")] + (ops.get("round_floor") or []))
+    low = fit(low, True) if low else 0   # 바닥도 회사 단위로 올림
     told = bool(st) and st.get("value") is not None and st.get("tier") in ("회사정함", "회사범위")   # 회사가 금액을 밝힘
     pol = fit(raws["stated"], st["floor"]) if st and "stated" in raws and raws["stated"] > 0 else 0
     hist_v = fit(h, False) if h else 0
@@ -402,7 +413,7 @@ def estimate(x):
     lean = ([f"{i} — {x['guess'][i]}" for i in uses if i in x["guess"]]
             + ([f"남은 분기·중간 {x['left'] - 1}회를 직전 금액 {x['q_next']:,.0f}원으로 봄"] if value and final and x["left"] > 1 and x["q_next"] else [])   # 7
             + ([f"과거 배당 습관({got['history'].get('method', '직전 회차')}) 그대로 간다고 봄"] if value and pick == "history" else [])
-            + (["결산을 올해 분기·중간 금액·회사 최소 아래로 안 준다고 봄"] if value and pick == "round_floor" else []))
+            + (["결산을 올해 분기·중간 금액·회사 최소·고배당 요건 아래로 안 준다고 봄"] if value and pick == "round_floor" else []))
     sure = "" if not value else "계산 확정" if pick == "stated" and not lean else "예상"   # 계산 확정 = 회사가 밝힌 규칙·금액에 확정 재료만 넣음
     basis = (low_why if pick == "round_floor" else got[pick]["basis"] + ("" if got[pick]["per"] == "회차" else paid_txt)) if value else ""
     empty = (f"작년({fy - 1}) 결산배당 안 함 — 올해 근거({x['evidence'] or '없음'})로는 금액을 못 정함" if final and x["last_final"] == 0 else "금액 이력 없음")
