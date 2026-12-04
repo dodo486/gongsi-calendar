@@ -19,7 +19,7 @@ CASH_SHARE_YEARS = 3   # 총환원 중 현금배당 비율 = 최근 이만큼 �
 FIXED_BAND = 1.01   # 고정 — 최근 3년 연간 DPS 변동이 이만큼 이내
 LINK_UP, LINK_TIMES, LINK_SHARE = 1.1, 2, 0.6   # 이익 연동 — 이익이 10% 넘게 는 해가 2번 이상이고 그중 60% 이상 해에 DPS 를 올림
 STEP_TIMES = 2   # 누진 — 최근 4년 안 깎고 이만큼 이상 올림
-HD_BASE = 2024   # 고배당기업 요건(조특법 §104의27) — 배당이 이 해 몫 이상
+HIGH_DIV = {"base": 2024, "payout": 40, "low": 25, "grow": 1.1}   # 고배당기업 요건(조특법 §104의27) — 배당이 base 년 몫 이상 + 배당성향 payout% 이상, 또는 low% 이상 + 직전 해 총액의 grow 배 이상
 
 OVERRIDE = {"올해 지배순이익": ("ni",), "작년 연간 DPS": ("prev_adj",), "작년 결산 몫": ("last_final",), "올해 이미 정한 배당": ("paid",),
             "주식 수": ("shares",), "연간 컨센 DPS": ("cons_dps",), "현금 몫(총환원 중 배당)": ("share",)}   # 사람이 고칠 수 있는 재료 → 계산용 값 칸
@@ -246,7 +246,7 @@ def for_year(ctx, fy, today):
              if all(b >= a for a, b in zip(before, last3)) and sum(b > a for a, b in zip(before, last3)) >= STEP_TIMES else {"method": "유지"})
     hd = ctx["high_div"].get(fy - 1)
     total = lambda f: annual_dps(ctx, f) / share_factor(ctx["splits"], quarter_end(f, 4, ctx["acc"]), quarter_end(fy, 4, ctx["acc"]))   # 연간 총액(특별 포함) — 고배당 요건은 다 합친 배당
-    return {"hd": {**hd, "base": total(HD_BASE), "last": total(fy - 1)} if hd and hd["known"] <= today else None,"fy": fy, "pol": pol, "now": now, "payouts": payouts, "pays": list(payouts.values()), "ni_by": ni_by, "habit": habit,
+    return {"hd": {**hd, "base": total(HIGH_DIV["base"]), "last": total(fy - 1)} if hd and hd["known"] <= today else None, "fy": fy, "pol": pol, "now": now, "payouts": payouts, "pays": list(payouts.values()), "ni_by": ni_by, "habit": habit,
             "sep": net_income(ctx, fy, "별도"), "debt": debt_ratio(ctx), "cons": cons, "cons_n": cons.get("기관수", 0),
             "cons_day": to_date(cons["기준일"]) if cons.get("기준일") else None, "cons_dps": c_dps,
             "cons_news": news if c_dps and news and news > c_dps["date"] else None, "cons_q": [x for x in ctx["cons"] if "quarter" in x],
@@ -313,7 +313,7 @@ def for_amount(ctx, t, fy, rec, today, year):
         row("올해 별도 순이익", f"{sep / 1e8:,.0f}억" if sep is not None else "", "있음" if sep is not None else "모름", sep_txt),
         row("과거 배당성향(3년)", " · ".join(f"{y} {x:.1f}%" for y, x in payouts.items()), "있음" if len(payouts) == 3 else "모름" if payouts else "없음", "KIND 총배당금액 ÷ 지배순이익"),
         row("작년 연간 DPS", f"{v['prev_adj']:,.0f}원" if v["prev_adj"] else "", "있음" if v["prev_adj"] else "없음", "KIND 배당정보·공시 회차"),
-        row("작년 고배당기업", f"{fy - 1} 지정(배당성향 {v['hd']['payout']:g}%·증가 {v['hd']['growth']:g}%) · {HD_BASE} 연간 {v['hd']['base']:,.0f}원 · {fy - 1} 연간 {v['hd']['last']:,.0f}원"
+        row("작년 고배당기업", f"{fy - 1} 지정(배당성향 {v['hd']['payout']:g}%·증가 {v['hd']['growth']:g}%) · {HIGH_DIV['base']} 연간 {v['hd']['base']:,.0f}원 · {fy - 1} 연간 {v['hd']['last']:,.0f}원"
             if v["hd"] else "", "있음" if v["hd"] else "없음", "KIND 고배당기업 현황 · KIND 배당정보(특별 포함 총액)"),
         row("작년 결산 몫", f"{v['last_final']:,.0f}원" if v["last_final"] else "", "있음" if v["last_final"] else "안 함" if v["last_final"] == 0 else "모름",
             "결산 공시 회차·KIND 배당정보"),

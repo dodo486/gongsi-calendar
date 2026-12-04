@@ -8,14 +8,13 @@ import math, statistics
 from core.krx_cal import iso
 from core import futures
 from derive.dividend.facts import spiked, SPECIAL_MULT, GROUP, NET_BASES, policy_text
-from derive.dividend.inputs import ITEM_OF
+from derive.dividend.inputs import ITEM_OF, HIGH_DIV
 
 CONS_MIN, CONS_DAYS = 3, 90   # 컨센을 믿는 기관 수·기준일 신선도
 DOUBT = 0.3   # 시장 대조 — 컨센을 쓴 회차에서 우리 값이 컨센과 이만큼 넘게 다르면 확인 목록(오독 의심)
 KEEP_PREV = 1.01   # 최소 요건 값이 직전 같은 회차 금액보다 이만큼 이내로만 크면 직전 금액(주식 수가 조금 줄어 1원 넘친 경우)
 LINK_PASS, LINK_CAP = 0.5, 0.5   # 이익 연동 배율 — 올해 이익 증가율의 절반(증가율 50%에서 자름), 이익이 줄면 그대로
 STEP_PASS = 0.5   # 누진 배율 — 최근 3년 증가율 가운데의 절반
-HIGH_DIV = (40, 25, 1.1)   # 고배당기업 요건(조특법 §104의27) — 배당성향 40% 이상, 또는 25% 이상 + 직전 해 총액보다 10% 증가
 INTERPRET = {   # 해석이 둘인 규칙 — 데이터로 아직 못 정한 가정 하나씩. 기본 = 장부 금액, 공격 = 범위 끝. 앞으로 채점(verify)이 규칙별로 어느 쪽이 맞았나 셈. 장부·엑셀은 desc 를 읽음
     "현금 몫": {"기본": False, "공격": True, "desc": "총환원 금액 공시가 현금 비율을 안 밝히면 — 기본: 과거 비율 · 공격: 전부 현금"},
     "배당수입 시점": {"기본": False, "공격": True, "desc": "자회사 배당수입 연동 총환원 — 기본: 올해 들어온 몫만 · 공격: 전부 이번에"},
@@ -229,10 +228,11 @@ def round_floor(x):
     out = []
     hd, eps, cap = x["hd"], x["eps"], ratio_cap(x)
     if hd and eps > 0:
-        need = max(hd["base"], min(HIGH_DIV[0] / 100 * eps, max(HIGH_DIV[1] / 100 * eps, hd["last"] * HIGH_DIV[2])))
+        need = max(hd["base"], min(HIGH_DIV["payout"] / 100 * eps, max(HIGH_DIV["low"] / 100 * eps, hd["last"] * HIGH_DIV["grow"])))
         if not (cap and need > cap) and (v := this_round(x, {"value": need, "per": "연간"})) > 0:
-            out.append((math.ceil(v), f"{x['fy'] - 1} 고배당기업 — 올해도 요건을 맞추는 연간 {need:,.0f}원(2024년분 {hd['base']:,.0f}원 이상, 성향 {HIGH_DIV[0]}% {HIGH_DIV[0] / 100 * eps:,.0f}원 "
-                                      f"또는 {HIGH_DIV[1]}%·작년 {hd['last']:,.0f}원의 {HIGH_DIV[2]:g}배 중 싼 쪽)에서 올해 이미 정한·남은 분기 몫을 뺀 {math.ceil(v):,}원 아래로 안 줌"))
+            out.append((math.ceil(v), f"{x['fy'] - 1} 고배당기업 — 올해도 요건을 맞추는 연간 {need:,.0f}원({HIGH_DIV['base']}년분 {hd['base']:,.0f}원 이상, 성향 {HIGH_DIV['payout']}% "
+                                      f"{HIGH_DIV['payout'] / 100 * eps:,.0f}원 또는 {HIGH_DIV['low']}%·작년 {hd['last']:,.0f}원의 {HIGH_DIV['grow']:g}배 중 싼 쪽)에서 올해 이미 정한·남은 분기 몫을 뺀 "
+                                      f"{math.ceil(v):,}원 아래로 안 줌"))
     if x["reg_now"]:
         r = x["reg_now"]
         out.append((int(r["dps"]), f"올해 Q{r['q']} {r['type']} {int(r['dps']):,}원 아래로 안 줌"))
@@ -362,8 +362,9 @@ def estimate(x):
     up = lambda v: next(math.ceil(v / u) * u for u in (unit, 500, 100, 50, 10, 5, 1) if u <= unit and math.ceil(v / u) * u <= v * 1.1)   # 올림이 요건의 10% 넘게 키우면 더 작은 단위로
     h = max(raws.get("history", 0), 0)
     fit = lambda v, floor: (rl if rl and rl < v <= rl * KEEP_PREV else up(v)) if floor else next((round(v / u) * u for u in (unit, 500, 100, 50, 10, 5, 1) if u <= unit and round(v / u)), 0)   # 단위보다 작으면 더 작은 단위로
-    low, low_why = max([(0, "")] + (ops.get("round_floor") or []))
-    low = fit(low, True) if low else 0   # 바닥도 회사 단위로 올림
+    raw_low, low_why = max([(0, "")] + (ops.get("round_floor") or []))
+    low = fit(raw_low, True) if raw_low else 0   # 바닥도 회사 단위로 올림
+    low_why += f" → 단위 맞춤 {low:,}원" if low != raw_low else ""
     told = bool(st) and st.get("value") is not None and st.get("tier") in ("회사정함", "회사범위")   # 회사가 금액을 밝힘
     pol = fit(raws["stated"], st["floor"]) if st and "stated" in raws and raws["stated"] > 0 else 0
     hist_v = fit(h, False) if h else 0
