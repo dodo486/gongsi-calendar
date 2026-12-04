@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """배당 사실 — 저장소 → 종목별 사실(공시 회차·분할·정관 이력·주총·예고·실적발표 예정·회사 말·연간 배당(KIND)·재무제표). 공시 원문 그대로, 사람 판정·추정 없음"""
-import datetime, calendar, statistics
+import datetime, calendar, statistics, re
 from core import store, universe, futures
 from core.krx_cal import to_date, iso, ymd, days_ago, days_between
 from derive import earn_sched
@@ -148,12 +148,20 @@ def context(stock, entries, policy, acc, agm_records):
             add(t, record, decided, dps="", pay=None, src="정기보고서 표", rcept_no="", note=[], total=0)
             seen.add((t, record))
     rounds.sort(key=lambda r: r["record"])
+    tells = {(row["fy"][0], row["slot"], row["kind"], row["lo"]): (st["date"], row) for st in statements for row in st["rows"]
+             if row["kind"] in ("cash", "dps") and row.get("lo") and row["fy"][0] and "특별" in (row.get("text") or "")}   # 회사가 밝힌 특별배당 금액(같은 내용 여러 공시는 하나)
     for r in rounds:
         r["fixed"] = r["record"] == r["qe"]
         r["amount_first"] = bool(r["decided"] and r["decided"] < r["record"])
         prior = list(int(x["dps"]) / share_factor(splits, x["record"], r["record"]) for x in rounds
                        if x["type"] == r["type"] and x["record"] < r["record"] and x["dps"])
-        r["special"] = bool(r["dps"]) and (any("특별" in n for n in r["note"]) or r["type"] != "결산배당" and spiked(prior, int(r["dps"])))   # 결산의 큰 인상은 정규(2024 결산 2배 인상 24회 중 17회 다음 해 유지)
+        dps = int(r["dps"]) if r["dps"] else 0
+        said = next((int(m.group(1).replace(",", "")) for n in r["note"] if (m := re.search(r"([\d,]+)원\)?\s*이\s*특별배당", n))), None)
+        tell = next((k for k, (d, row) in tells.items() if k[0] == r["fy"] and (r["type"].startswith(row["slot"]) or row["slot"] == "연간") and d <= (r["decided"] or r["record"])), None)
+        row = tell and tells.pop(tell)[1]
+        stated = min(dps, said if said is not None else dps if any("특별배당" in n for n in r["note"]) else row["lo"] if row and row["kind"] == "dps"
+                     else row["lo"] * dps / r["total"] if row and r["total"] else 0)   # 회사가 밝힌 주당 특별배당 — 비고의 금액 > 비고가 회차 전부라 함 > 계획 공시
+        r["special"] = dps if r["type"] != "결산배당" and spiked(prior, dps - stated) else stated   # 남은 몫도 분기·중간 패턴을 벗어나면 전부 특별(결산 큰 인상은 2024 결산 2배 인상 24회 중 17회 다음 해 유지라 정규)
     for a in agms:
         a["fy"] = slot_of("결산배당", a["date"], acc)[0]
 
@@ -369,8 +377,8 @@ def annual_dps(ctx, fy):
     return ctx["years"].get(fy, {}).get("dps") or (sum(int(r["dps"]) for r in ctx["rounds"] if r["fy"] == fy and r["dps"]) if seen(ctx, fy, 1) else 0)
 
 def regular_dps(ctx, fy):
-    """사업연도 정규 연간 주당배당금 — 연간(annual_dps)에서 특별배당 회차를 뺌"""
-    return annual_dps(ctx, fy) - sum(int(r["dps"]) for r in ctx["rounds"] if r["fy"] == fy and r["special"] and r["dps"])
+    """사업연도 정규 연간 주당배당금 — 연간(annual_dps)에서 특별배당 몫을 뺌"""
+    return annual_dps(ctx, fy) - sum(r["special"] for r in ctx["rounds"] if r["fy"] == fy)
 
 def last_annual(ctx, fy, rec):
     """작년 정규 연간 주당배당금을 기준일 rec 주식 기준으로(그 사이 분할·병합 보정)"""

@@ -170,7 +170,7 @@ def replay(ctxs):
                          "err_alt": {k: abs((to_date(x) - r["record"]).days) for k, x in p["alt"].items()},
                          "month_ok": month(pex) == month(aex), "cond": p["cond"],
                          "actual_dps": int(r["dps"]) if r["dps"] else None,
-                         "actual_special": r["special"], "sig_dps": {c["signal"]: c["value"] for c in p["amount_signals"]}, "pred_dps": int(p["per_share"]) if p["per_share"] else None,
+                         "actual_special": bool(r["special"]), "sig_dps": {c["signal"]: c["value"] for c in p["amount_signals"]}, "pred_dps": int(p["per_share"]) if p["per_share"] else None,
                          "last_dps": last and last / share_factor(v["splits"], quarter_end(r["fy"] - 1, r["q"], c["acc"]), r["record"]),
                          "fy": r["fy"], "pick": p["amount_pick"],
                          "charter": (c["charter"].get(GROUP[r["type"]]) or {}).get("v", ""),

@@ -443,7 +443,7 @@ function divHistBlock(stock){   // 이 회사가 원래 주는 배당 — 구성
   return `<div class="why"><div class="wh">📚 이 회사의 배당 구성: <span style="color:var(--est)">${esc(c.pattern||"")}</span></div>
     <table class="dortab"><thead><tr><th>회차</th><th>구분</th><th style="text-align:right">금액</th><th style="text-align:right">확정→기준일</th><th>기준일</th></tr></thead><tbody>`
     + c.rounds.map(x=>`<tr title="${esc(`결산기말·분기말 ${x.quarter_end} · 출처 ${x.src}`)}"><td>${esc(x.quarter)}</td><td>${esc((x.div_type||"배당").replace("배당",""))}</td>
-        <td class="px">${x.per_share?won(x.per_share)+"원":"-"}${x.special?' <span title="이전 회차 중앙값의 2배 초과 — 특별배당 포함으로 보고 예상 금액에서 제외">특별</span>':""}</td>
+        <td class="px">${x.per_share?won(x.per_share)+"원":"-"}${x.special?` <span title="회사가 밝힌 특별배당(안 밝힌 분기·중간은 이전 회차 중앙값의 2배 초과) — 예상 금액에서 제외">특별 ${won(x.special)}원</span>`:""}</td>
         <td class="dt">${esc((x.decided||"-").slice(2))}→${esc(x.record_date.slice(2))}</td>
         <td>${x.fixed?"결산기말·분기말":"<b>이사회 지정</b>"}${x.amount_first?' · <span title="배당액 확정일이 기준일보다 먼저 — 금액을 알고 살 수 있음">금액 먼저 공시</span>':""}</td></tr>`).join("")
     + `</tbody></table></div>`;

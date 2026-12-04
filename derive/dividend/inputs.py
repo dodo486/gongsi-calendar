@@ -273,7 +273,7 @@ def for_amount(ctx, t, fy, rec, today, year):
                   "price": price, "how": how, "spot": sq["spot"], "rate": sq["rate"], "rate_day": sq["rate_day"], "inside": exp(sq["near"]) < ex <= exp(sq["far"]),
                   "days_near": (exp(sq["near"]) - day).days, "days_far": (exp(sq["far"]) - day).days, "days_ex": (ex - day).days,
                   "others": sum(int(r["dps"]) for r in rounds if r["dps"] and r["record"] != rec and exp(sq["near"]) < ex_of(r["record"]) <= exp(sq["far"]))}
-    regular = [r for r in rounds if r["dps"] and not r["special"]]
+    regular = [{**r, "dps": int(r["dps"]) - r["special"]} for r in rounds if r["dps"] and int(r["dps"]) > r["special"]]   # 회차의 정규 몫
     now_reg = [r for r in regular if r["fy"] == fy and r["type"] != "결산배당"]
     reg_last = next((r for r in reversed(regular) if r["type"] == t), None)
     last_adj = share_factor(ctx["splits"], quarter_end(fy - 1, 4, ctx["acc"]), rec)
