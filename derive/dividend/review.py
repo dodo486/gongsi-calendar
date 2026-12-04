@@ -47,7 +47,7 @@ def build():
         for e in r["amount_inputs"]:
             policy = e["item"].startswith("회사 정책")
             used = any(e["item"].startswith(u) for u in uses)
-            if e["status"] in OPEN or (policy and used and e["check"] in ("자동", "판독자 다름")):
+            if e["status"] in OPEN or (policy and used and e["check"] in ("자동", "판독자 다름")) or (e["item"] == "회사가 밝힌 고배당 유지" and e["value"] != "근거 없음" and used and e["check"] != "사람 확인"):
                 add(r, e["item"], e["value"] + (f" → 판독자: {e['fix_text']}" if "fix" in e else ""), e["status"], e["check"], e["src"], e["sig"], used,
                     {"label": "판독자 값으로", "verdict": "틀림", "row": e["fix"]} if "fix" in e else None)
         for s in book["companies"].get(r["code"], {}).get("suggested", []):

@@ -12,7 +12,7 @@ from core import store
 from core.paths import save_json, load_json, stamp, DIV_BOOK_PATH, DIV_SOURCES_PATH, DIV_VERIFY_PATH, EXPIRIES_PATH, DART_VIEW
 from core.krx_cal import iso, ymd, days_ago, t_minus
 from derive.dividend.facts import quarter_owner, pattern, cons_of, policy_text
-from derive.dividend.inputs import contexts, view, for_date, settings, SETTINGS
+from derive.dividend.inputs import contexts, view, for_date
 from derive.dividend import predict
 from derive.dividend.date import GRADES, TAGS, END_WORD, FLOAT_FROM, judge, ladder, grade_out
 from derive.dividend.amount import AMOUNT_GRADES, PICKS, STEPS
@@ -191,9 +191,7 @@ def build():
 
     today = today.isoformat()
     nxt = next((d for d in exps if d > today), "")
-    tune = settings()
     payload = {"generated_at": stamp(), "today": today,
-               "settings": [{"key": k, "value": tune[k], "default": d, "label": label, "desc": desc} for k, (d, label, desc) in SETTINGS.items()],
                "tags": TAGS, "amount_grades": AMOUNT_GRADES,
                "fields": [{"name": n, "group": g, "desc": d, "color": c, "width": w} for n, g, d, c, w, _, _ in xl],
                "amount_logic": {"steps": STEPS, "picks": PICKS, "market": [name for name, _, _ in SOURCES.values()]},

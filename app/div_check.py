@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
-"""배당 사람 입력 저장 — 화면(/api/div_check)이 보낸 사람 판정을 div_checked.json 에 남기고,
+"""배당 확인 목록 판정 저장 — 화면(/api/div_check)이 보낸 사람 판정을 div_checked.json 에 남기고,
 정책 줄을 고치거나(틀림 + 고친 값) 판독자가 빠졌다고 한 줄을 인정하면(빠짐 인정) div_policy.json 사람 줄로 넣은 뒤 배당 계산을 다시 돌린다.
-판정 한 건 = 확인 목록 한 줄의 열쇠(sigs) 전부에 같은 판정. 조절값(/api/div_settings)은 div_settings.json 에 남기고 다시 계산"""
+판정 한 건 = 확인 목록 한 줄의 열쇠(sigs) 전부에 같은 판정"""
 import datetime, re, threading
-from core.paths import DIV_CHECKED_PATH, DIV_POLICY_PATH, DIV_SETTINGS_PATH, load_json, save_json
-from derive.dividend.inputs import SETTINGS
+from core.paths import DIV_CHECKED_PATH, DIV_POLICY_PATH, load_json, save_json
 import derive.run
 
 VERDICTS = ("맞음", "틀림", "모름", "빠짐 인정")
@@ -31,11 +30,3 @@ def record(body):
         save_json(DIV_POLICY_PATH, pol)
     threading.Thread(target=derive.run.run, args=({"div_human"},), daemon=True, name="div_check").start()
     return {"ok": True, "saved": len(sigs)}
-
-def tune(body):
-    """body = {열쇠: 숫자} — inputs.SETTINGS 의 조절값만, 0 이상"""
-    if not body or any(k not in SETTINGS or not isinstance(v, (int, float)) or v < 0 for k, v in body.items()):
-        raise ValueError("조절값 형식 오류")
-    save_json(DIV_SETTINGS_PATH, {**load_json(DIV_SETTINGS_PATH, {}), **body})
-    threading.Thread(target=derive.run.run, args=({"div_human"},), daemon=True, name="div_tune").start()
-    return {"ok": True}

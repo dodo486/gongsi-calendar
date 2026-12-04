@@ -5,7 +5,6 @@
 + /api/earnfacts?code=XXXXXX[&rcept=접수번호]: 실적 상세(시총·컨센서스·분기 추이) JSON
 + /ops: 관제탑 — 서버에서 도는 일·시세 허브 상태 JSON (core.ops.snapshot, 화면 web/ops.html)
 + POST /api/div_check: 배당 확인 목록 사람 판정 저장(app.div_check) → 배당 계산 다시
-+ POST /api/div_settings: 배당 계산 조절값 저장(app.div_check.tune) → 배당 계산 다시
 """
 import http.server, os, time, json, re, threading
 import urllib.parse
@@ -87,12 +86,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
-        save = {"/api/div_check": div_check.record, "/api/div_settings": div_check.tune}.get(self.path.split("?")[0])
-        if not save:
+        if self.path.split("?")[0] != "/api/div_check":
             return self.send_error(404)
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))).decode("utf-8"))
-            return self._send(json.dumps(save(body), ensure_ascii=False), "application/json")
+            return self._send(json.dumps(div_check.record(body), ensure_ascii=False), "application/json")
         except (ValueError, KeyError) as ex:
             return self.send_error(400, explain=str(ex))   # 상태줄은 latin-1 이라 한글 설명은 본문으로
 

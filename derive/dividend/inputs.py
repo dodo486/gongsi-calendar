@@ -10,7 +10,7 @@ to_round(x, 연간 값) — 연간 → 이번 회차, 금액·시장이 같이 �
   table 한 줄 = {item 재료 이름, value 값 글, status 있음·없음·모름·의심·안 함, check 자동·판독자 확인·판독자 다름·사람 확인, src 출처, sig 판정 열쇠}
   금액 재료가 있음이 아니거나 회사 정책이 아직 사람 확인 전이면 확인 목록(review)에 오른다."""
 import datetime
-from core.paths import load_json, DIV_POLICY_PATH, DIV_CHECKED_PATH, DIV_SETTINGS_PATH, DART_VIEW
+from core.paths import load_json, DIV_POLICY_PATH, DIV_CHECKED_PATH, DART_VIEW
 from core.krx_cal import to_date, iso, t_minus
 from core.expiries import expiry_of
 from derive.dividend import facts
@@ -22,24 +22,14 @@ LINK_UP, LINK_TIMES, LINK_SHARE = 1.1, 2, 0.6   # 이익 연동 — 이익이 10
 HIGH_DIV = {"payout": 40, "low": 25, "grow": 1.1}   # 고배당기업 요건(조특법 §104의27) — 배당성향(연결 지배순이익, 적자면 25%로 봄) payout% 이상, 또는 low% 이상 + 직전 해 현금배당 총액의 grow 배 이상
                                                     # ('직전 사업연도 발생 배당소득 ≥ 2024 사업연도 발생분'은 지급 기준이라 그해 결산(다음 해 지급)의 바닥이 아님)
 
-SETTINGS = {   # 트레이더가 화면에서 바꾸는 조절값 {열쇠: (기본값, 이름, 뜻)} — 바꾼 값은 div_settings.json
-    "hd_reach": (1.3, "고배당 유지 한도(배)", "작년 고배당기업이 올해도 요건을 맞춘다고 볼 최대 배수 = 요건 최소 금액 ÷ 작년 현금배당 총액. 넘으면 포기한다고 보고 성향 값. "
-                 "0이면 끔, 크게 하면 전부 맞춤. 기본 1.3 = 2025년 1.3배까지는 66~81%가 맞췄고 넘으면 7~38%"),
-}
-
 OVERRIDE = {"올해 지배순이익": ("ni",), "작년 연간 DPS": ("prev_adj",), "작년 결산 몫": ("last_final",), "올해 이미 정한 배당": ("paid",),
             "주식 수": ("shares",), "연간 컨센 DPS": ("cons_dps",), "현금 몫(총환원 중 배당)": ("share",)}   # 사람이 고칠 수 있는 재료 → 계산용 값 칸(v 또는 m)
 MARKET = ("cons_dps", "cons_n", "cons")   # 사업연도 재료 중 시장 재료(m) — 우리 배당 재료(v)에는 안 넣음
 ROUND_KEYS = ("t", "paid", "paid_reg", "left", "q_next")   # 회차 나누기(to_round)에 필요한 칸 — v·m 둘 다 가짐
 ITEM_OF = {"ni": "올해 지배순이익", "eps": "올해 지배순이익", "sep_eps": "올해 별도 순이익", "prev_adj": "작년 연간 DPS", "last_final": "작년 결산 몫",
            "paid": "올해 이미 정한 배당", "paid_reg": "올해 이미 정한 배당", "shares": "주식 수", "share": "현금 몫(총환원 중 배당)",
-           "hd": "작년 고배당기업", "policy": "회사 정책"}   # 계산용 값 칸 → 재료표 줄(금액이 꺼낸 재료 = 이 금액에 쓰인 재료)
+           "hd": "작년 고배당기업", "hd_said": "회사가 밝힌 고배당 유지", "policy": "회사 정책"}   # 계산용 값 칸 → 재료표 줄(금액이 꺼낸 재료 = 이 금액에 쓰인 재료)
 
-
-def settings():
-    """조절값 {열쇠: 값} — 트레이더가 바꾼 값(div_settings.json), 없으면 기본값"""
-    saved = load_json(DIV_SETTINGS_PATH, {})
-    return {k: saved.get(k, d) for k, (d, _, _) in SETTINGS.items()}
 
 def contexts():
     """사실 + 판정. 정책 목록 = 정책 사실(같은 내용은 여러 공시가 말해도 한 줄, 출처 said) − 사람이 틀림 판정한 사실 + 사람 줄"""
@@ -53,9 +43,8 @@ def contexts():
             who[d["by"]][d["sig"]] = d
         else:
             who["판독자"].setdefault(d["sig"], []).append(d)
-    out, tune = facts.contexts(), settings()
+    out = facts.contexts()
     for c in out:
-        c["settings"] = tune
         facts_ = {}
         sts = sorted(c["statements"], key=lambda st: (st["date"], st["rcept_no"]))   # 같은 날이면 접수번호 뒤(정정)가 나중
         said = said_bases([r for st in sts for r in st["rows"]] + human.get(c["code"], []))
@@ -72,7 +61,7 @@ def contexts():
         man, bot = {**mine["리서치"], **mine["사람"]}, mine["판독자"]
         rows = []
         for p in list(facts_.values()) + [{**p, "base": _base(p, said), "sig": policy_sig({**p, "base": _base(p, said)}), "said": [(p["date"], p["src"])]} for p in human.get(c["code"], [])]:
-            if p["by"] == "공시 자동" and man.get(p["sig"], {}).get("verdict") == "틀림":   # 틀림 판정은 자동 판독 줄만 뺌 — 사람·리서치가 고쳐 넣은 줄은 내용이 같아도 남김
+            if (p["by"] == "공시 자동" or p["kind"] == "hd_keep" and p["sig"] in mine["사람"]) and man.get(p["sig"], {}).get("verdict") == "틀림":   # 틀림 판정은 자동 판독 줄만 뺌 — 사람·리서치가 고쳐 넣은 줄은 내용이 같아도 남김(고배당 유지 의지 줄은 사람이 틀림이면 뺌)
                 continue
             reads = bot.get(p["sig"], [])   # 판독자는 공시마다 판정 — 한 공시라도 맞음·빠짐(판독자도 읽은 사실)이면 확인됨, 전부 틀림이어야 다름
             check = ("사람 확인" if p["sig"] in mine["사람"] or p["by"].startswith("사람") else "리서치 확인" if p["sig"] in man or p["by"].startswith("리서치") else "판독자 확인" if any(d["verdict"] in ("맞음", "빠짐") for d in reads)
@@ -247,8 +236,9 @@ def for_year(ctx, fy, today):
     habit = ({"method": "불규칙"} if not all(h[y] for y in range(fy - 4, fy)) else {"method": "고정"} if max(last3) <= min(last3) * FIXED_BAND
              else {"method": "이익 연동"} if len(up) >= LINK_TIMES and sum(h[y] > h[y - 1] for y in up) >= LINK_SHARE * len(up) else {"method": "유지"})
     hd = ctx["high_div"].get(fy - 1)
+    said = max((p for p in ctx["policies"] if p["kind"] == "hd_keep" and p["fy"][0] <= fy <= p["fy"][1]), key=lambda p: p["date"], default=None)   # 회사가 올해 고배당 요건을 지킬지 밝힌 말(리서치·사람 줄)
     last_total = (ctx["years"].get(fy - 1) or {}).get("total")   # 작년 현금배당 총액(KIND, 특별 포함) — 10% 증가 요건은 총액 기준(2025 지정 474곳 중 444곳이 총액 증가율과 일치, 주당은 256곳)
-    return {"hd": {**hd, "total": last_total} if hd and hd["known"] <= today and last_total else None, "hd_reach": ctx["settings"]["hd_reach"], "fy": fy, "pol": pol, "now": now, "ni_by": ni_by, "habit": habit,
+    return {"hd": {**hd, "total": last_total} if hd and hd["known"] <= today and last_total else None, "hd_said": said and {"on": said["on"], "sig": said["sig"], "check": said["check"], "why": f"{iso(said['date'])} {said.get('title', '')} — {(said.get('text') or '')[:90]}"}, "fy": fy, "pol": pol, "now": now, "ni_by": ni_by, "habit": habit,
             "sep": net_income(ctx, fy, "별도"), "cons": cons, "cons_n": cons.get("기관수", 0),
             "cons_dps": c_dps, "cons_q": [x for x in ctx["cons"] if "quarter" in x],
             "share": share, "share_txt": share_txt, "share_src": share_src,
@@ -321,6 +311,8 @@ def for_amount(ctx, t, fy, rec, today, year):
         row("작년 연간 DPS", f"{v['prev_adj']:,.0f}원" if v["prev_adj"] else "", "있음" if v["prev_adj"] else "없음", "KIND 배당정보·공시 회차"),
         row("작년 고배당기업", f"{fy - 1} 지정(배당성향 {v['hd']['payout']:g}%·증가 {v['hd']['growth']:g}%) · {fy - 1} 현금배당 총액 {v['hd']['total'] / 1e8:,.0f}억"
             if v["hd"] else "", "있음" if v["hd"] else "없음", "KIND 고배당기업 현황 · KIND 배당정보(특별 포함 총액)"),
+    ] + ([row("회사가 밝힌 고배당 유지", ("유지" if v["hd_said"]["on"] else "포기") if v["hd_said"] else "근거 없음", "있음", v["hd_said"]["why"] if v["hd_said"] else "리서치 — 유지 의지를 밝힌 공시·발언 못 찾음",
+              v["hd_said"]["check"] if v["hd_said"] else "자동", v["hd_said"]["sig"] if v["hd_said"] else "")] if v["hd"] else []) + [
         row("작년 결산 몫", f"{v['last_final']:,.0f}원" if v["last_final"] else "", "있음" if v["last_final"] else "안 함" if v["last_final"] == 0 else "모름",
             "결산 공시 회차·KIND 배당정보"),
         row("올해 이미 정한 배당", f"{v['paid']:,.0f}원" if known_p else "", "있음" if known_p else "모름", year["paid_txt"]),

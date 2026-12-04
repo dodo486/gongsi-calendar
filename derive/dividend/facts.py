@@ -349,6 +349,9 @@ def policy_text(rows):
         if r["kind"] == "high_div":
             out.append(f"고배당기업 {'해당' if r['on'] else '미해당'}")
             continue
+        if r["kind"] == "hd_keep":
+            out.append(f"고배당 요건 {'유지' if r['on'] else '포기'}를 밝힘 ({r['fy'][0]})")
+            continue
         v = lambda x: (f"{x:,g}" if unit[r["kind"]] == "%" or r["kind"] == "dps" else f"{x / 1e12:,g}조" if x >= 1e12 else f"{x / 1e8:,.0f}억") + unit[r["kind"]]
         rng = (f"{v(r['lo'])}" if r["lo"] == r["hi"] else f"{v(r['lo'])} 이상" if r["hi"] is None else f"{v(r['hi'])} 이하" if r["lo"] is None
                else f"{v(r['lo'])}~{v(r['hi'])}")

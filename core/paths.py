@@ -25,7 +25,6 @@ for _d in (OUT_DIR, CACHE_DIR):
 
 DIV_CHECKED_PATH = os.path.join(BASE, "div_checked.json")   # 배당 재료 판정(사람·판독자) — 확인 목록에서 남김, 저장소에 커밋
 DIV_POLICY_PATH = os.path.join(BASE, "div_policy.json")   # 회사별 배당정책 장부 — 사람이 출처 보고 고치는 입력, 저장소에 커밋
-DIV_SETTINGS_PATH = os.path.join(BASE, "div_settings.json")   # 배당 계산 조절값 — 트레이더가 화면에서 바꿈(inputs.SETTINGS), 저장소에 커밋
 
 PORT = 8777
 URL = f"http://127.0.0.1:{PORT}/"   # 로컬 웹서버(app.serve)
