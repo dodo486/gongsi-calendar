@@ -585,6 +585,8 @@ function xlChosen(){   // 고른 칸 + 고를 때 없던 새 칸(켬)
   const on = new Set(s?.on || []), all = new Set(s?.all || []);
   return new Set(BOOK.fields.filter(f=> !all.has(f.name) || on.has(f.name)).map(f=> f.name));
 }
+const XL_PDF = ["kospi200", "kosdaq150"];   // 엑셀 PDF 탭·앞장 지수pt 칸을 만들 지수(KODEX 200 · KODEX 코스닥150) — divpoints.json 의 key
+const XL_PDF_HEAD = 6;   // PDF 탭 머리(ETF·PDF 기준일·지수 종가·합계 평가액·빈 줄·칸 이름) 줄 수 — 종목은 그 아래부터
 const XL_MEMO_KEY = "div.xlsx.memo";   // 엑셀 메모를 처음부터 펼쳐 둘지 — 이 브라우저에만
 function xlMemoShow(){ try{ return JSON.parse(localStorage.getItem(XL_MEMO_KEY) || "false") === true; }catch(_){ return false; } }
 const MEMO_WIDTH = 60;   // 메모 한 줄 최대 폭(영문 글자 기준, 한글은 2) — 넘으면 줄바꿈, 상자 크기는 메모마다 글 양에 맞춤
@@ -640,9 +642,18 @@ function exportXlsx(pick){
   const from = dISO(calendar.view.currentStart);
   const G = BOOK.grades;
   const picked = ROWS.filter(e=> shown(e) && e.ex_date >= from).sort((a, b)=> (b.mktcap || 0) - (a.mktcap || 0));   // 시가총액 큰 것부터
-  const fields = BOOK.fields.filter(f=> pick.has(f.name));
-  if(!fields.length){ alert("뽑을 칸을 하나 이상 고르세요."); return; }
-  const rows = picked.map(e=> Object.fromEntries(fields.map(f=> [f.name, (e.xl || {})[f.name] ?? ""])));
+  const picks = BOOK.fields.filter(f=> pick.has(f.name));
+  if(!picks.length){ alert("뽑을 칸을 하나 이상 고르세요."); return; }
+  const pdfs = (DP?.indices || []).filter(c=> XL_PDF.includes(c.key) && (c.pdf || []).length && c.index_close && c.pdf_value);
+  const pdfTab = c=> `PDF ${c.name}`;
+  const pts = pdfs.map(c=> {   // 앞장 지수pt 칸 — PDF 탭을 보는 수식(값도 같이 넣어 계산 안 한 뷰어에서도 보임)
+    const q = Object.fromEntries(c.pdf.map(r=> [r.code, r.qty])), n = c.pdf.length + XL_PDF_HEAD;
+    return {name: `${c.name} 지수pt`, group: "금액", width: 13, desc: `지수 전일 종가 × ${c.etf} PDF 수량 × 주당배당금 ÷ PDF 합계 평가액 — '${pdfTab(c)}' 탭`,
+            v: e=> q[e.code] && Number(e.per_share) ? c.index_close * q[e.code] * Number(e.per_share) / c.pdf_value : "",
+            f: e=> `IFERROR(VLOOKUP("${e.code}",'${pdfTab(c)}'!$A$${XL_PDF_HEAD + 1}:$C$${n},3,FALSE)*${Number(e.per_share)}*'${pdfTab(c)}'!$B$3/'${pdfTab(c)}'!$B$4,"")`};
+  });
+  const fields = picks.concat(pts);
+  const rows = picked.map(e=> Object.fromEntries(fields.map(f=> [f.name, f.v ? f.v(e) : (e.xl || {})[f.name] ?? ""])));
   if(!rows.length){ alert(`${from} 이후 배당이 없습니다.`); return; }
   // 서식 — 머리줄 남색, 구분은 화면 범례처럼 진함(확실)→회색(근거 약함)
   const LINE = {style:"thin", color:{rgb:"BFBFBF"}};
@@ -676,10 +687,27 @@ function exportXlsx(pick){
   const memo = (sheet, R, C, note)=> { if(note){ const c = sheet[XLSX.utils.encode_cell({r:R, c:C})]; const f = memoFit(note); c.c = [{a:"배당", t:f.text}]; c.c.hidden = !xlMemoShow(); c.c.size = f.size; } };   // 셀 메모 — 상자는 글 양만큼, 펼쳐 두기면 처음부터 보임
   fields.forEach((f, C)=> memo(ws, 0, C, f.desc));   // 머리줄 메모 = 칸 뜻
   picked.forEach((e, i)=> fields.forEach((f, C)=> memo(ws, i + 1, C, (e.xl_memo || {})[f.name])));   // 값 메모 = 그 값이 나온 이유(장부 xl_memo)
+  pts.forEach((f, k)=> picked.forEach((e, i)=> {   // 지수pt 칸 = PDF 탭을 보는 수식
+    const c = ws[XLSX.utils.encode_cell({r:i + 1, c:picks.length + k})];
+    if(c.v !== "") Object.assign(c, {t:"n", f:f.f(e), z:"0.0000"});
+  }));
   ws["!cols"] = fields.map(f=> ({wch: f.width}));
   ws["!autofilter"] = {ref: ws["!ref"]};
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "배당");
+  pdfs.forEach(c=> {   // PDF 탭 — 오늘자 ETF PDF, 앞장 지수pt 가 여기를 봄(B3 지수 종가, B4 합계 평가액)
+    const n = c.pdf.length + XL_PDF_HEAD;
+    const aoa = [["ETF", `${c.etf} (${c.etf_code})`], ["PDF 기준일", c.pdf_date], ["지수 전일 종가", c.index_close], ["PDF 합계 평가액", c.pdf_value], [],
+                 ["종목코드", "종목명", "수량", "평가액", "비중(%)"],
+                 ...c.pdf.map(r=> [r.code, r.name, r.qty, r.value, r.value / c.pdf_value * 100])];
+    const ps = XLSX.utils.aoa_to_sheet(aoa);
+    ps["B4"].f = `SUM(D${XL_PDF_HEAD + 1}:D${n})`;
+    c.pdf.forEach((r, i)=> { ps[XLSX.utils.encode_cell({r:XL_PDF_HEAD + i, c:4})].f = `D${XL_PDF_HEAD + 1 + i}/$B$4*100`; });
+    paint(ps, (R, C)=> R === XL_PDF_HEAD - 1 ? HEAD : R < 4 && C === 0 ? {...CELL, font:{bold:true}} : R === XL_PDF_HEAD - 2 ? {} : {...CELL, ...(C >= 2 ? {numFmt: C === 4 ? "0.000" : "#,##0"} : {})});
+    ps["!cols"] = [{wch:10}, {wch:22}, {wch:14}, {wch:18}, {wch:9}];
+    ps["!autofilter"] = {ref: `A${XL_PDF_HEAD}:E${n}`};
+    XLSX.utils.book_append_sheet(wb, ps, pdfTab(c));
+  });
   // 설명 탭 — 구분·칸 뜻. 장부의 구분 표를 그대로 씀
   const guide = [
     ["태그", "뜻 — 날짜 구분·금액 구분 이름 앞 [ ] 는 얼마나 확실한지"],

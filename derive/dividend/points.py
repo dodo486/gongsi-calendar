@@ -41,7 +41,8 @@ def build():
         card = {"key": cfg["key"], "name": cfg["name"], "etf": cfg["etf"], "etf_code": cfg["etf_code"],
                 "pdf_date": ix.get("pdf_date", ""), "index_close": ix.get("index_close"),
                 "index_date": ix.get("index_date", ""), "fetched_at": ix.get("fetched_at", ""),
-                "error": ix.get("error", ""), "n_stocks": len(rows), "months": []}
+                "error": ix.get("error", ""), "n_stocks": len(rows), "months": [],
+                "pdf": [{k: r[k] for k in ("code", "name", "qty", "value")} for r in rows]}   # 엑셀 PDF 탭 — 포인트를 낸 그 PDF 그대로
         den = sum(r["value"] or 0 for r in rows)
         lvl = ix.get("index_close")
         pos = {r["code"]: r for r in rows}
