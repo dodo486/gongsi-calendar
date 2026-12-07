@@ -41,9 +41,10 @@ except Exception:
 
 # ── 실시간 시세 허브 ──────────────────────────────────────────
 # 실시간 시세는 허브 스레드 한 곳만 KIS 에 요청한다. 소비자는 직접 요청하지 않는다.
-#   watch(이름, on_tick, {피드: 코드들})  구독 — 허브가 구독한 피드를 받은 바퀴마다 구독자 자기 스레드에서 on_tick(시간대, 시각)
+#   watch(이름, on_tick, {피드: (코드들, 초)})  구독 — 종목마다 그 초 안의 값을 바란다. 허브는 기한(마지막으로 물은 때 + 초)이
+#                                       급한 종목부터 KIS 한도 안에서 받고, 구독자 종목을 받으면 구독자 자기 스레드에서 on_tick(시간대, 시각)
 #   latest(피드)                        구독한 피드의 최신값 {코드: 값}
-#   get(이름, {피드: 코드들})            최신값 — 처음 묻는 종목만 그 자리에서 받고, 그 뒤로는 허브가 갱신
+#   get(이름, {피드: 코드들})            최신값 — 처음 묻는 종목만 그 자리에서 받고, 그 뒤로는 허브가 GET_SECONDS 마다 갱신
 #   stats()                             관제탑용 — 피드별·구독자별로 언제 몇 개 받았나
 # 피드 이름 = 거래소 상품 자료. 관제탑도 이 이름을 그대로 쓴다.
 KRX_STOCK, KRX_FUT, NXT_STOCK, UN_STOCK = "KRX 주식 시세", "KRX 주식선물 시세", "NXT 주식 시세", "통합 주식 시세"   # 통합 = KRX+NXT, 거래량·거래대금이 두 시장 합
@@ -62,22 +63,26 @@ PHASES = [
     (NIGHT, "2000", "2400"),
 ]
 NIGHT_END = "0600"   # 거래일 다음 날 이 시각까지 야간 파생
-ONCE = float("inf")
-SCHEDULE = {   # 시간대: {피드: 받는 주기(초)} — 0 매 바퀴, ONCE 시간대에 들어와서 한 번
-    PRE: {NXT_STOCK: 0, UN_STOCK: 0, KRX_NIGHT_FUT: ONCE},
-    OPEN_AUCTION: {KRX_STOCK: 0, KRX_FUT: 0, KRX_SPREAD: 60, NXT_STOCK: 0, UN_STOCK: 0, KRX_IDX_FUT: 0},
-    REGULAR: {KRX_STOCK: 0, KRX_FUT: 0, KRX_SPREAD: 60, KRX_INDEX: 0, KRX_STATUS: 300, UN_STOCK: 0, KRX_IDX_FUT: 0},
-    AUCTION: {KRX_STOCK: 0, KRX_FUT: 0, KRX_SPREAD: 60, KRX_INDEX: 0, KRX_STATUS: 300, KRX_BOOK: 10, UN_STOCK: 0, KRX_IDX_FUT: 0},
-    FUT_CLOSE: {KRX_STOCK: ONCE, KRX_INDEX: ONCE, KRX_FUT: 0, KRX_SPREAD: 60, NXT_STOCK: 0, UN_STOCK: 0, KRX_IDX_FUT: 0},
-    AFTER: {KRX_FUT: ONCE, KRX_SPREAD: ONCE, NXT_STOCK: 10, UN_STOCK: 300, KRX_IDX_FUT: ONCE, KRX_NIGHT_FUT: 2},
-    NIGHT: {KRX_NIGHT_FUT: 2},
+LIVE, ONCE = "계속", "한 번"
+SCHEDULE = {   # 시간대: {피드: 계속(구독자가 바라는 신선도로) / 한 번(시간대에 들어와서 한 번)}
+    PRE: {NXT_STOCK: LIVE, UN_STOCK: LIVE, KRX_NIGHT_FUT: ONCE},
+    OPEN_AUCTION: {KRX_STOCK: LIVE, KRX_FUT: LIVE, KRX_SPREAD: LIVE, NXT_STOCK: LIVE, UN_STOCK: LIVE, KRX_IDX_FUT: LIVE},
+    REGULAR: {KRX_STOCK: LIVE, KRX_FUT: LIVE, KRX_SPREAD: LIVE, KRX_INDEX: LIVE, KRX_STATUS: LIVE, UN_STOCK: LIVE, KRX_IDX_FUT: LIVE},
+    AUCTION: {KRX_STOCK: LIVE, KRX_FUT: LIVE, KRX_SPREAD: LIVE, KRX_INDEX: LIVE, KRX_STATUS: LIVE, KRX_BOOK: LIVE, UN_STOCK: LIVE, KRX_IDX_FUT: LIVE},
+    FUT_CLOSE: {KRX_STOCK: ONCE, KRX_INDEX: ONCE, KRX_FUT: LIVE, KRX_SPREAD: LIVE, NXT_STOCK: LIVE, UN_STOCK: LIVE, KRX_IDX_FUT: LIVE},
+    AFTER: {KRX_FUT: ONCE, KRX_SPREAD: ONCE, NXT_STOCK: LIVE, UN_STOCK: LIVE, KRX_IDX_FUT: ONCE, KRX_NIGHT_FUT: LIVE},
+    NIGHT: {KRX_NIGHT_FUT: LIVE},
 }
-ROUND_SECONDS = 1   # 한 바퀴 최소 간격
+MULTI = {KRX_STOCK, KRX_FUT, KRX_SPREAD, NXT_STOCK, UN_STOCK}   # 다종목 시세 — 한 콜에 MULTI_SIZE 종목, 나머지 피드는 종목마다 한 콜
+MULTI_SIZE = 30
+CALLS_PER_STEP = 8   # 한 걸음에 동시에 보내는 콜 — 왕복 지연을 겹쳐 KIS 한도(초당 15)를 채우되, 급한 종목이 반 초 안에 끼어들게
+GET_SECONDS = 10     # get 으로만 물은 종목의 신선도
+TICK_SECONDS = 1     # 구독자를 깨우는 최소 간격
+IDLE_SECONDS = 0.2   # 기한이 된 종목이 없을 때 쉬는 초
 CALENDAR_SECONDS = 86400   # KIS 휴장일 달력 — KIS 권장 하루 1회
 CANDLE_HOUR = 18           # 이 시각 이후 하루 한 번 일봉 증분 수집
 CANDLE_CHECK_SECONDS = 60
 _candle_day = None         # 일봉 수집한 날
-IDLE_SECONDS = 5    # 받을 게 없을 때 쉬는 초
 
 
 def _krx_multi(due):
@@ -102,13 +107,13 @@ FEEDS = tuple(_FETCH)
 _lock = threading.Lock()
 _latest = {f: {} for f in FEEDS}    # 피드: {코드: 값}
 _at = {f: {} for f in FEEDS}        # 피드: {코드: 받은 시각}
+_tried = {f: {} for f in FEEDS}     # 피드: {코드: 마지막으로 물은 시각} — 기한은 여기서 잰다(실패한 종목이 매 걸음 끼어들지 않게)
 _got = {}                           # 피드: {at, secs, asked, got} 마지막으로 받은 결과
-_subs = {}                          # 구독자 이름: {피드: [코드]}
+_subs = {}                          # 구독자 이름: {피드: ([코드], 신선도 초)}
 _watchers = {}                      # 구독자 이름: on_tick
-_wake = {}                          # 구독자 이름: 새 바퀴 알림 — 구독자마다 자기 스레드에서 받는다
+_wake = {}                          # 구독자 이름: 새 시세 알림 — 구독자마다 자기 스레드에서 받는다
 _served = {}                        # 구독자 이름: 마지막으로 시세를 건넨 시각
-_busy = set()                       # 지금 받고 있는 피드
-_state = {"phase": None, "round": None, "round_at": None, "tick": None}
+_state = {"phase": None, "step_at": None, "tick": None}
 
 
 def _minute(hhmm, d):
@@ -133,9 +138,9 @@ def phase_of(now):
 
 
 def watch(name, on_tick, feeds):
-    """구독 — {피드: 코드들}. 같은 이름으로 다시 부르면 종목을 바꾼다."""
+    """구독 — {피드: (코드들, 신선도 초)}. 같은 이름으로 다시 부르면 종목·신선도를 바꾼다."""
     with _lock:
-        _subs[name] = {f: list(codes) for f, codes in feeds.items()}
+        _subs[name] = {f: (list(codes), secs) for f, (codes, secs) in feeds.items()}
         _watchers[name] = on_tick
         fresh = name not in _wake
         _wake.setdefault(name, threading.Event())
@@ -144,15 +149,17 @@ def watch(name, on_tick, feeds):
 
 
 def _serve(name):
-    """구독자 하나의 스레드 — 깨면 가장 최근 바퀴로 on_tick. 느린 구독자는 밀린 바퀴를 건너뛸 뿐 허브와 다른 구독자를 막지 않는다."""
+    """구독자 하나의 스레드 — 깨면 가장 최근 시세로 on_tick, TICK_SECONDS 에 한 번까지. 느린 구독자는 밀린 알림을 건너뛸 뿐 허브와 다른 구독자를 막지 않는다."""
     while True:
         _wake[name].wait()
         _wake[name].clear()
+        t0 = time.time()
         with _lock:
             on_tick, (phase, now) = _watchers[name], _state["tick"]
         ops.run(name, lambda: on_tick(phase, now), group="구독자")
         with _lock:
             _served[name] = time.time()
+        time.sleep(max(TICK_SECONDS - (time.time() - t0), 0))
 
 
 def latest(feed):
@@ -166,7 +173,8 @@ def get(name, feeds):
     with _lock:
         subs = _subs.setdefault(name, {})
         for f, codes in feeds.items():
-            subs[f] = list(dict.fromkeys(subs.get(f, []) + codes))
+            have, secs = subs.get(f, ([], GET_SECONDS))
+            subs[f] = (list(dict.fromkeys(have + codes)), secs)
         miss = {f: [c for c in codes if not _latest[f].get(c)] for f, codes in feeds.items()}
     _fetch(miss)
     with _lock:
@@ -180,8 +188,6 @@ def _fetch(due):
     if not (due and AVAILABLE and _REALTIME_OK):
         return
     t0, got, errors = time.time(), {}, {}
-    with _lock:
-        _busy.update(due)
     for fetch in dict.fromkeys(_FETCH[f] for f in due):
         try:
             got.update(fetch(due))
@@ -189,8 +195,8 @@ def _fetch(due):
             errors.update(dict.fromkeys((f for f in due if _FETCH[f] is fetch), f"{type(ex).__name__} {ex}"))
     t1 = time.time()
     with _lock:
-        _busy.difference_update(due)
         for f, codes in due.items():
+            _tried[f].update(dict.fromkeys(codes, t1))
             rec = _got.setdefault(f, {})
             if f in errors:
                 rec.update(error=errors[f], error_at=t1)
@@ -205,47 +211,63 @@ def _fetch(due):
 
 
 def _loop():
-    last, phase, since = {}, None, 0.0
+    """한 걸음 = 가장 급한 종목의 받는 법으로, 그 받는 법의 급한 종목을 CALLS_PER_STEP 콜만큼 받는다 → 그 종목을 구독한 기능을 깨운다."""
+    phase, since = None, 0.0
     while True:
-        t0 = time.time()
         now = datetime.datetime.now()
         if phase_of(now) != phase:
-            phase, since = phase_of(now), t0
+            phase, since = phase_of(now), time.time()
         with _lock:
-            wanted = _wanted()
-            busy = set(_busy)
             _state["phase"] = phase
-        plan = SCHEDULE.get(phase, {})
-        due = {f: wanted[f] for f, every in plan.items()
-               if wanted[f] and f not in busy and (last.get(f, 0) < since or t0 - last[f] >= every)}
-        behind = {f: codes for f, codes in due.items() if 0 < plan[f] < ONCE}   # 종목마다 묻는 느린 것은 바퀴를 붙잡지 않게 뒤에서
-        if behind:
-            threading.Thread(target=_fetch, args=(behind,), daemon=True).start()
-        _fetch({f: codes for f, codes in due.items() if f not in behind})
-        last.update(dict.fromkeys(due, t0))
-        if due:
-            with _lock:
-                _state.update(round=time.time() - t0, round_at=time.time(), tick=(phase, now))
-                for name, wake in _wake.items():
-                    if any(f in due for f in _subs[name]):
-                        wake.set()
-        time.sleep(max(ROUND_SECONDS - (time.time() - t0), 0) if due else IDLE_SECONDS)
+            due = _due(phase, since, time.time())
+        if not due:
+            time.sleep(IDLE_SECONDS)
+            continue
+        fetch = _FETCH[due[0][1]]
+        batch = {}
+        for f, c in [(f, c) for _, f, c in due if _FETCH[f] is fetch][:CALLS_PER_STEP * (MULTI_SIZE if due[0][1] in MULTI else 1)]:
+            batch.setdefault(f, []).append(c)
+        _fetch(batch)
+        with _lock:
+            _state.update(step_at=time.time(), tick=(phase, now))
+            for name, wake in _wake.items():
+                if any(not set(codes).isdisjoint(batch.get(f, ())) for f, (codes, _) in _subs[name].items()):
+                    wake.set()
+
+
+def _due(phase, since, t):
+    """기한이 된 (기한, 피드, 코드) 급한 순 — 계속 받는 피드는 마지막으로 물은 때 + 바라는 신선도, 한 번 받는 피드는 이 시간대에 아직 안 물은 것."""
+    wanted, out = _wanted(), []
+    for f, how in SCHEDULE.get(phase, {}).items():
+        for c, secs in wanted[f].items():
+            at = _tried[f].get(c, 0.0)
+            if how == LIVE and at + secs <= t:
+                out.append((at + secs, f, c))
+            if how == ONCE and at < since:
+                out.append((0.0, f, c))
+    return sorted(out)
 
 
 def _wanted():
-    return {f: list(dict.fromkeys(c for s in _subs.values() for c in s.get(f, ()))) for f in FEEDS}
+    """{피드: {코드: 바라는 신선도 초}} — 여럿이 구독한 종목은 가장 짧은 것."""
+    out = {f: {} for f in FEEDS}
+    for subs in _subs.values():
+        for f, (codes, secs) in subs.items():
+            for c in codes:
+                out[f][c] = min(secs, out[f].get(c, secs))
+    return out
 
 
 def stats():
     """관제탑 항목 — 피드마다, 구독자마다 {group, name, at, every, rest, detail}. 판정은 ops 가 한다."""
     now = time.time()
     with _lock:
-        phase, rnd, plan, wanted = _state["phase"], _state["round"], SCHEDULE.get(_state["phase"], {}), _wanted()
+        phase, plan, wanted = _state["phase"], SCHEDULE.get(_state["phase"], {}), _wanted()
         live = {f for f in plan if wanted[f]}   # 지금 시간대에 받는 피드
-        every = {f: plan[f] or rnd or ROUND_SECONDS for f in live if plan[f] != ONCE}   # 피드: 받는 주기(초)
+        every = {f: min(wanted[f].values()) for f in live if plan[f] == LIVE}   # 피드: 가장 짧은 신선도(초)
         join = lambda *parts: " · ".join(p for p in parts if p)
-        items = [{"group": "시세 허브", "name": "허브", "at": _state["round_at"], "every": min(every.values(), default=None),
-                  "rest": not live, "detail": join(phase or "장 밖", rnd and f"한 바퀴 {rnd:.1f}초")}]
+        items = [{"group": "시세 허브", "name": "허브", "at": _state["step_at"], "every": min(every.values(), default=None),
+                  "rest": not live, "detail": phase or "장 밖"}]
         for f in FEEDS:
             g = _got.get(f, {})
             items.append({
@@ -256,13 +278,14 @@ def stats():
                                wanted[f] and f not in live and "이 시간대엔 안 받음"),
             })
         for name, subs in _subs.items():
-            now_codes = [(f, c) for f, codes in subs.items() if f in live for c in codes]
-            ages = [now - _at[f][c] for f, c in now_codes if c in _at[f]]
+            now_codes = [(f, c) for f, (codes, _) in subs.items() if f in live for c in codes]
+            empty = sum(c not in _at[f] for f, c in now_codes)
+            oldest = {f: max((now - _at[f][c] for c in codes if c in _at[f]), default=None) for f, (codes, _) in subs.items() if f in live}
             items.append({
                 "group": "구독자", "name": name, "at": _served.get(name),
-                "detail": join(", ".join(f"{f} {len(codes)}" for f, codes in subs.items() if codes),
-                               ages and f"가장 오래된 값 {max(ages):.0f}초 전",
-                               len(now_codes) > len(ages) and f"빈 값 {len(now_codes) - len(ages)}개"),
+                "detail": join(", ".join(f"{f} {len(codes)}개 {secs}초" + (f"(가장 오래된 값 {oldest[f]:.0f}초 전)" if oldest.get(f) is not None else "")
+                                         for f, (codes, secs) in subs.items() if codes),
+                               empty and f"빈 값 {empty}개"),
             })
     return items
 

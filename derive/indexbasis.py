@@ -25,6 +25,8 @@ NAME = "지수차 베이시스"
 KRX_LIVE = (md_feed.REGULAR, md_feed.AUCTION, md_feed.FUT_CLOSE)   # 현물을 KRX 지수로 보는 시간대
 DAY_OPEN, DAY_CLOSE, NIGHT_OPEN = "0845", "1545", "1800"   # 지수선물 주간·야간 장 시간 (야간 끝은 md_feed.NIGHT_END)
 MIN_LIVE = 2
+LIVE_SECONDS = 4    # 바라는 신선도 — NXT 종목·지수·지수선물
+BASE_SECONDS = 60   # KRX 종목 — 비중·기준가라 느려도 된다(KRX 종가는 허브가 선물 마감 때 한 번 받는다)
 ONE_DAY = datetime.timedelta(days=1)
 INDICES = [cfg for cfg in universe.INDICES if cfg.get("fut")]
 _now = {"day": None, "pdf": {}, "groups": [], "codes": [], "feeds": None}
@@ -54,12 +56,12 @@ def subscribe(now):
         groups = [g for g in load_json(GROUPS_PATH, {}).get("groups", []) if members & set(g["codes"])]
         _now.update(day=now.date(), pdf=pdf, groups=groups, codes=sorted(members | {c for g in groups for c in g["codes"]}), feeds=None)
     feed, _, _, after = _session(now)
-    feeds = {md_feed.KRX_STOCK: _now["codes"], md_feed.NXT_STOCK: _now["codes"],
-             md_feed.KRX_INDEX: [cfg["quote_code"] for cfg in INDICES], feed: [_front(cfg, after) for cfg in INDICES]}
+    feeds = {md_feed.KRX_STOCK: (_now["codes"], BASE_SECONDS), md_feed.NXT_STOCK: (_now["codes"], LIVE_SECONDS),
+             md_feed.KRX_INDEX: ([cfg["quote_code"] for cfg in INDICES], LIVE_SECONDS), feed: ([_front(cfg, after) for cfg in INDICES], LIVE_SECONDS)}
     if feeds != _now["feeds"]:
         md_feed.watch(NAME, on_tick, feeds)
         _now["feeds"] = feeds
-    md_feed.get(NAME, feeds)   # 이 시간대에 허브가 안 받는 기준값(KRX 종가·지수)은 아직 없는 것만 그 자리에서
+    md_feed.get(NAME, {f: codes for f, (codes, _) in feeds.items()})   # 이 시간대에 허브가 안 받는 기준값(KRX 종가·지수)은 아직 없는 것만 그 자리에서
 
 
 def on_tick(phase, now):
@@ -101,7 +103,7 @@ def build(phase, now):
         spot = base if phase in KRX_LIVE else base and base * (1 + est)
         f = futs.get(_front(cfg, after), {})
         out.append({"key": cfg["key"], "name": cfg["name"], "spot_kind": "KRX 지수" if phase in KRX_LIVE else "NXT 추정",
-                    "spot": spot and round(spot, 2), "base": base,
+                    "spot": spot and round(spot, 2), "base": base, "base_rate": idx.get(cfg["quote_code"], {}).get("rate"),
                     "est_points": base and round(base * sum(i["weight"] * i["move"] for i in items) / 1e4, 2),
                     "share": {k: round(v * 100, 1) for k, v in share.items()},
                     "fut": {"code": _front(cfg, after), "name": f.get("name"), "price": f.get("price"), "prev_close": f.get("prev_close")},

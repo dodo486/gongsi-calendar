@@ -1,11 +1,21 @@
 // 🏭 인더스트리 액션 탭 — data/out/industry_action.json (derive/industry.py)
-tab("industry", {label: "🏭 인더스트리 액션", css: true, files: ["industry_action.json"],
+tab("industry", {label: "🏭 인더스트리 액션", css: true, files: ["industry_action.json", "indexbasis.json"],
                  load: () => loadIndustry(), render: () => renderIndustry()});
 
-let IA = null, IA_SORT = "value", IA_SEL = null;   // data/out/industry_action.json
+let IA = null, IA_IX = null, IA_SORT = "value", IA_SEL = null;   // data/out/industry_action.json, indexbasis.json(derive/indexbasis.py)
 async function loadIndustry(){
   try{ IA = await (await fetch("data/out/industry_action.json?_="+Date.now())).json(); }catch(_){ IA = null; }
+  try{ IA_IX = await (await fetch("data/out/indexbasis.json?_="+Date.now())).json(); }catch(_){ IA_IX = null; }
   renderIndustry();
+}
+function iaIndexHtml(){   // 현물 지수 — KRX 체결 중엔 KRX 지수(전일 대비), 그 밖엔 NXT 추정(KRX 마지막 값 대비)
+  if(!IA_IX) return "";
+  return `<div class="ia-ix">${IA_IX.indices.map(ix=>{
+    const est = ix.spot_kind !== "KRX 지수", r = est ? (ix.spot && ix.base ? (ix.spot/ix.base - 1)*100 : null) : ix.base_rate;
+    return `<span><b>${esc(ix.name)}</b> ${ix.spot==null ? "—" : ix.spot.toFixed(2)}
+      <span class="${sgn(r)}">${r==null ? "" : signedPct(+r)}</span>
+      <small>${esc(ix.spot_kind)}${est ? ` · KRX ${ix.base} 대비 · 추정분 ${ix.est_points}pt` : ""}</small></span>`;
+  }).join("")}<small>${esc(IA_IX.generated_at.slice(11))}</small></div>`;
 }
 function iaScope(){   // 켠 시장 종목만으로 집계한 묶음 — derive/industry.py MARKETS
   return IA.scopes[["KOSPI","KOSDAQ"].filter(m=>filters[m]).join("+")] || [];
@@ -33,7 +43,7 @@ function renderIndustry(){
       <span class="num ${sgn(g.rate)}">${signedPct(g.rate)}</span>
       <span class="num">${g.up}/${g.n}</span>
       <span class="ld">${esc(g.lead.name)} <span class="${sgn(g.lead.rate)}">${signedPct(g.lead.rate)}</span></span></div>`).join("");
-  box.innerHTML = `<div class="ia-wrap"><div>
+  box.innerHTML = `${iaIndexHtml()}<div class="ia-wrap"><div>
       <div class="ia-sort">정렬 ${chip("value","거래대금")}${chip("up","강한 순")}${chip("down","약한 순")}</div>
       <div class="ia-row head"><span>묶음</span><span class="num">거래대금</span><span class="num">평균 등락</span><span class="num">상승</span><span class="ld">대장(거래대금 1위)</span></div>
       ${rows || `<div class="empty">조건에 맞는 묶음이 없습니다.</div>`}</div>

@@ -39,6 +39,8 @@ PRUNE = 0.25        # 테마 정제: 나머지 평균과의 잔차 상관 하한
 MERGE = 0.6         # 테마 합치기: 테마 지수 상관 하한
 MIN_SIZE = 3
 UPKEEP_SECONDS = 60  # 하루 한 번 일(구독·소속표)을 챙기는 주기
+LIVE_SECONDS = 10    # 시세 허브에 바라는 신선도 — 등락률(KRX·NXT)
+VALUE_SECONDS = 20   # 거래대금(통합)
 SOURCE = {md_feed.REGULAR: md_feed.KRX_STOCK, md_feed.AUCTION: md_feed.KRX_STOCK}   # 시간대: 등락률을 재는 시세 — KRX 가 체결하는 동안만 KRX, 그 밖엔 NXT
 MARKETS = ("KOSPI", "KOSDAQ")   # 화면 시장 필터 — 켠 시장 조합마다 그 종목만으로 집계
 
@@ -152,9 +154,9 @@ def subscribe():
     names = {r["code"]: {"code": r["code"], "name": r["name"], "market": r.get("market", "")}
              for r in md_feed.market_snapshot() if r["code"] in set(codes)}
     _now.update(groups=g, names=names, day=datetime.date.today())
-    feeds = {md_feed.KRX_STOCK: codes, md_feed.NXT_STOCK: codes, md_feed.UN_STOCK: codes}
+    feeds = {md_feed.KRX_STOCK: (codes, LIVE_SECONDS), md_feed.NXT_STOCK: (codes, LIVE_SECONDS), md_feed.UN_STOCK: (codes, VALUE_SECONDS)}
     md_feed.watch("인더스트리", lambda phase, now: build_action(phase), feeds)
-    return feeds
+    return {f: codes for f, (codes, _) in feeds.items()}
 
 
 def _action(groups, snap):

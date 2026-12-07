@@ -8,8 +8,8 @@
 껐다 켜면 빈 시간대를 KIS 1분봉(선물 종가 vs 현물 종가)으로 채우고, 그 뒤로는 실시간 값으로 잇는다.
 괴리 = 지금 − 장중 평균, z = 괴리 / 장중 표준편차. 화면엔 장중 추이(5분 간격)를 같이 그린다.
 
-시세는 시세 허브(core.market)를 구독한다 — 시간대별로 무엇을 받는지는 허브의 SCHEDULE 이 정하고,
-허브가 한 바퀴 받을 때마다 on_tick 으로 계산한다.
+시세는 시세 허브(core.market)를 구독한다 — 시간대별로 무엇을 받는지는 허브의 SCHEDULE 이, 얼마나 자주는 FEED_SECONDS 가 정하고,
+허브가 구독 종목을 받을 때마다 on_tick 으로 계산한다.
 
 기록 (data/closearb/YYYYMMDD.json)
   intraday    {종목: {HHMM: 베이시스 %}}   filled_until  장중 베이시스를 채운 마지막 HHMM
@@ -37,6 +37,7 @@ Z_HOT = 3                # |z| 이 이상 = 튄 종목
 Z_CALM = 2               # |z| 이 미만 = 잠잠
 HOT_MAX = 12             # 튄 종목 카드 수
 TREND_END = minutes(md_feed.KRX_CLOSE) - minutes(md_feed.KRX_OPEN)   # 추이 그래프 끝(개장부터 분)
+FEED_SECONDS = {md_feed.KRX_STOCK: 10, md_feed.KRX_FUT: 10, md_feed.NXT_STOCK: 10, md_feed.KRX_STATUS: 300, md_feed.KRX_BOOK: 10}   # 시세 허브에 바라는 신선도
 NEXT_OPEN_AT = "0901"    # 다음 거래일 시가는 시가가 확정된 이 시각 뒤에 적는다
 NEXT_CHECK_AT = "0930"   # 다음 거래일 이 시각 가격으로 종가가 얼마나 돌아왔나 본다
 MARKS = {   # 기록 시점: 화면 이름
@@ -160,7 +161,7 @@ class Monitor:
         self.special_day = None
 
     def subscribe(self, today):
-        """오늘 쓸 월물로 시세 허브를 구독한다 — 현물·선물을 같은 순서로 넘겨 같은 종목끼리 같은 때 받게."""
+        """오늘 쓸 월물로 시세 허브를 구독한다 — 피드마다 FEED_SECONDS 신선도로."""
         self.futs = front_futures(today)
         watch = universe.stocks() or {}
         self.watch = {c: v for c, v in watch.items() if c in self.futs}
@@ -168,7 +169,7 @@ class Monitor:
         self.mktcap = {r["code"]: r.get("mktcap") for r in md_feed.market_snapshot() if r["code"] in self.watch}   # 하루 한 번 — 정렬용
         self.feeds = {md_feed.KRX_STOCK: self.codes, md_feed.KRX_FUT: [self.futs[c]["code"] for c in self.codes],
                       md_feed.KRX_STATUS: self.codes, md_feed.NXT_STOCK: self.codes, md_feed.KRX_BOOK: self.codes}
-        md_feed.watch("종가 차익", self.on_tick, self.feeds)
+        md_feed.watch("종가 차익", self.on_tick, {f: (codes, FEED_SECONDS[f]) for f, codes in self.feeds.items()})
 
     def new_day(self, now):
         self.day = now.date()
@@ -201,7 +202,7 @@ class Monitor:
         save_log(self.day, self.log)
 
     def on_tick(self, phase, now):
-        """허브가 한 바퀴 받을 때마다 — 기록·화면 파일을 갱신한다."""
+        """허브가 구독 종목을 받을 때마다 — 기록·화면 파일을 갱신한다."""
         open_late, close_late = session_delay(now.date())
         if open_late or close_late:   # 장 시간이 다른 날 — 장중 기록(분 단위 HHMM)이 평소 장 시간 기준이라 기록하면 틀림 → 기록 안 하고 화면에 알림
             if self.special_day != now.date():
