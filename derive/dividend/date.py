@@ -25,11 +25,15 @@ GRADES = {
                "rule": "정관상 기준일 {end} 고정, 또는 정관 정보 없이 직전 회차가 {end}", "firm": True},
     "사례기말": {"rank": 3, "tag": "사실상 확정", "label": "[사실상 확정] 날짜 고정 · 선진화 정관이지만 {end} 유지", "desc": "정관을 바꾼 뒤 같은 종류 배당을 {end}에 줌 — 그 회사 방식",
                  "rule": "선진화 정관 + 정관을 바꾼 뒤 같은 종류 배당 회차가 있고 그때 기준일이 {end}", "firm": True},
-    "사례지정": {"rank": 4, "tag": "예상", "label": "[예상] 이사회 지정일 · 날짜 추정", "desc": "정관을 바꾼 뒤 같은 종류 배당을 이사회가 정한 날에 줌 — 방식은 정해졌고 날짜는 추정",
+    "그룹기말": {"rank": 4, "tag": "예상", "label": "[예상] 날짜 고정 · 그룹 계열사도 정관 바꾼 뒤 {end}", "desc": "정관을 바꾼 뒤 이 배당은 처음 — 같은 기업집단 계열사들이 정관을 바꾼 뒤 첫 회차를 {end}에 줌",
+                 "rule": "선진화 정관 + 바꾼 뒤 같은 종류 배당 회차 없음 + 공정위 기업집단 계열사들의 정관 바꾼 뒤 첫 회차가 대부분 {end}", "firm": False},
+    "사례지정": {"rank": 5, "tag": "예상", "label": "[예상] 이사회 지정일 · 날짜 추정", "desc": "정관을 바꾼 뒤 같은 종류 배당을 이사회가 정한 날에 줌 — 방식은 정해졌고 날짜는 추정",
                  "rule": "직전 같은 종류 회차 기준일이 {end}이 아님, 또는 이번 회차 '배당기준일 안내' 자율공시가 나옴", "firm": False},
-    "사례없음": {"rank": 5, "tag": "미정", "label": "[미정] 바뀔 수 있음 · 선진화 정관 첫 회차", "desc": "정관을 바꾼 뒤 같은 종류 배당을 아직 안 치렀거나, 정관 변경 안건이 주총에 올라옴",
+    "그룹지정": {"rank": 6, "tag": "예상", "label": "[예상] 이사회 지정일 · 그룹 계열사 따라", "desc": "정관을 바꾼 뒤 이 배당은 처음 — 같은 기업집단 계열사들이 정관을 바꾼 뒤 첫 회차를 이사회가 정한 날로 옮김, 날짜는 계열사 간격으로 추정",
+                 "rule": "선진화 정관 + 바꾼 뒤 같은 종류 배당 회차 없음 + 공정위 기업집단 계열사들의 정관 바꾼 뒤 첫 회차가 대부분 {end}이 아님", "firm": False},
+    "사례없음": {"rank": 7, "tag": "미정", "label": "[미정] 바뀔 수 있음 · 선진화 정관 첫 회차", "desc": "정관을 바꾼 뒤 같은 종류 배당을 아직 안 치렀거나, 정관 변경 안건이 주총에 올라옴",
                  "rule": "선진화 정관인데 바꾼 뒤 같은 종류 배당 회차가 없음, 또는 정관상 기준일 변경 안건이 주총에 상정", "firm": False},
-    "근거약함": {"rank": 6, "tag": "미정", "label": "[미정] 근거 약함", "desc": "정관 정보·배당 이력이 없어 판별이 어려움",
+    "근거약함": {"rank": 8, "tag": "미정", "label": "[미정] 근거 약함", "desc": "정관 정보·배당 이력이 없어 판별이 어려움",
                  "rule": "정관 정보·배당 이력 없음", "firm": False},
 }
 
@@ -60,6 +64,13 @@ def judge(v):
         if case:
             return out("고정", f"선진화 정관 확인({since}) 뒤 {case['fy']} Q{case['q']} 기준일 {case['record']}도 {end} — 그 회사 방식", "사례기말",
                        on_round(case, end))
+        gc = v["group_cases"]
+        moved = [r for r in gc if not r["fixed"]]
+        if gc and len(moved) * 2 != len(gc):
+            seen = f"그룹 {v['group']} 계열사의 정관 바꾼 뒤 첫 회차: " + ", ".join(f"{r['name']} {r['record']}" for r in gc)
+            if len(moved) * 2 > len(gc):
+                return out("유동", f"선진화 정관 확인({since}) 뒤 이 배당은 처음 — {seen} → 대부분 이사회 지정일", "그룹지정", seen)
+            return out("고정", f"선진화 정관 확인({since}) 뒤 이 배당은 처음 — {seen} → 대부분 {end}", "그룹기말", seen)
         gone = f"없음 · 선진화 정관 {since}부터 ({v['charter']['src']})"
         if last:
             return out("고정", f"직전 회차 기준일 {last['record']} = {end}. 선진화 정관 확인({since}) 뒤 이 배당은 아직 안 치러 바뀔 수 있음", "사례없음", gone)
@@ -121,6 +132,7 @@ def predict(v, today, med):
         reason = (f"{last_word}도 {md(prev['record'])}" if prev else "배당 이력 없음") + {
             "미변경": f" · 정관상 기준일이 {end_word}로 고정",
             "사례기말": f" · 정관을 바꾼 뒤에도 {end_word}",
+            "그룹기말": f" · 그룹 계열사도 정관을 바꾼 뒤 {end_word}",
             "사례없음": " · 정관을 바꾼 뒤 처음(또는 변경 안건 상정)이라 바뀔 수 있음"}[grade]
     else:
         if same_q and not same_q["fixed"]:
@@ -138,7 +150,12 @@ def predict(v, today, med):
                 alt["A2"], anchor_event = ann + datetime.timedelta(days=off), ann
                 a2_txt = f"올해 실적발표 예정일({ann}) + 작년 배당결정→기준일 간격 {off}일"
                 a2_why = f"올해 실적발표 예정 {md(ann)} + 작년처럼 배당결정 {off}일 뒤"
-        if "A2" in alt:
+        if grade == "그룹지정":
+            moved = [r for r in v["group_cases"] if not r["fixed"]]
+            off = int(statistics.median((r["record"] - r["qe"]).days for r in moved))
+            rec, anchor = qe + datetime.timedelta(days=off), f"그룹 계열사 정관 바꾼 뒤 첫 회차 — {end_word} + 중앙값 {off}일"
+            reason = f"그룹 계열사({', '.join(r['name'] for r in moved)})가 정관을 바꾼 뒤 첫 회차를 {end_word} + {off}일쯤으로 옮김"
+        elif "A2" in alt:
             rec, anchor, reason = alt["A2"], a2_txt, a2_why
         elif "A1" in alt:
             rec, anchor = alt["A1"], f"작년 같은 회차 기준일({same_q['record']}) + 52주"

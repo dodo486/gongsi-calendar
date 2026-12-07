@@ -170,7 +170,9 @@ const GRADE_LOOK = {   // 날짜 구분(장부 grades 키)마다 캘린더 표�
   "공고": {buy:"background:#fca5a5;border:1px solid #fca5a5;color:#3a0a0a;font-weight:600", ex:"background:#dc2626;border:1px solid #dc2626;color:#fff;font-weight:600"},
   "미변경": {buy:"background:#eab308;border:1px solid #eab308;color:#241a00;font-weight:600", ex:"background:#eab308;border:1px solid #eab308;color:#241a00;font-weight:600"},
   "사례기말": {buy:"background:#fde68a;border:1px solid #fde68a;color:#241a00;font-weight:600", ex:"background:#fde68a;border:1px solid #fde68a;color:#241a00;font-weight:600"},
+  "그룹기말": {buy:"background:#fde68a;border:1.5px dashed #ca8a04;color:#241a00;font-weight:600", ex:"background:#fde68a;border:1.5px dashed #ca8a04;color:#241a00;font-weight:600"},
   "사례지정": {buy:"background:rgba(234,179,8,.18);border:1.5px solid #eab308;color:#fde047;font-weight:600", ex:"background:rgba(234,179,8,.18);border:1.5px solid #eab308;color:#fde047;font-weight:600"},
+  "그룹지정": {buy:"background:rgba(234,179,8,.18);border:1.5px dashed #eab308;color:#fde047;font-weight:600", ex:"background:rgba(234,179,8,.18);border:1.5px dashed #eab308;color:#fde047;font-weight:600"},
   "사례없음": {buy:"background:transparent;border:1.5px dashed #eab308;color:#fde047;font-weight:600", ex:"background:transparent;border:1.5px dashed #eab308;color:#fde047;font-weight:600"},
   "근거약함": {buy:"background:transparent;border:1.5px dotted #a3a3a3;color:#d4d4d4;font-weight:600", ex:"background:transparent;border:1.5px dotted #a3a3a3;color:#d4d4d4;font-weight:600"}
 };
@@ -682,6 +684,8 @@ function exportXlsx(pick){
     }
   };
   const PICK = {fill:{fgColor:{rgb:"FFE699"}}, font:{bold:true}};   // 우리 배당을 정한 단계 칸(장부 xl_pick)
+  const PT = {fill:{fgColor:{rgb:"E2EFDA"}}};   // 지수pt 칸 — 요약 줄 최종 pt 는 더 진하게(PT_SUM)
+  const PT_SUM = {fill:{fgColor:{rgb:"A9D08E"}}, font:{bold:true}, border:BOX};
   const GROUP_HEAD = {"종목": "262626", "날짜": "C55A11", "금액": "1F4E78", "우리 근거": "375623", "시장": "7030A0", "붙여넣기": "7F6000"};   // 묶음마다 머리줄 색 — 날짜 주황·금액 파랑은 구분 칸 색 계열과 같게
   const headOf = f=> ({...HEAD, fill:{fgColor:{rgb:GROUP_HEAD[f.group]}}});
   const memo = (sheet, R, C, note)=> { if(note){ const c = sheet[XLSX.utils.encode_cell({r:R, c:C})]; const f = memoFit(note); c.c = [{a:"배당", t:f.text}]; c.c.hidden = !xlMemoShow(); c.c.size = f.size; } };   // 셀 메모 — 상자는 글 양만큼, 펼쳐 두기면 처음부터 보임
@@ -693,7 +697,7 @@ function exportXlsx(pick){
       if(R < H) return C % 2 === 0 ? {font:{bold:true}} : {};
       const c = cols[C], e = R > H && list[R - H - 1].e, z = c.z ? {numFmt: c.z} : {};
       return R === H ? headOf(c) : c.color && e ? {...CELL, ...COLOR[c.color](e), font:{bold:true}}
-           : c.book && e && (e.xl_pick || []).includes(c.name) ? {...CELL, ...z, ...PICK} : {...CELL, ...z};
+           : c.book && e && (e.xl_pick || []).includes(c.name) ? {...CELL, ...z, ...PICK} : c.pt && e ? {...CELL, ...z, ...PT} : {...CELL, ...z};
     });
     cols.forEach((c, C)=> memo(s, H, C, c.desc));   // 머리줄 메모 = 칸 뜻
     list.forEach((it, i)=> cols.forEach((c, C)=> {
@@ -737,7 +741,7 @@ function exportXlsx(pick){
       ...bookCols.filter(f=> f.name !== "종목코드" && f.name !== "종목명"),
       {name: "지수 월물", group: "금액", width: 9, desc: `배당락일이 든 선·옵 동시만기 — 근월물 ${near} · 차월물 ${next}`, v: monthOf},
       ...(mini ? [{name: "미니 월물", group: "금액", width: 9, desc: `미니코스피200 — 배당락일이 든 매월 만기, 근월물 ${mNear} · 차월물 ${mNext}`, v: miniOf}] : []),
-      {name: "지수pt", group: "금액", width: 10, z: "0.0000", desc: "지수 전일 종가(B3) × PDF수량 × 우리 배당 ÷ PDF 합계 평가액(B4)", v: pt, f: (it, r)=> `C${r}*${Number(it.e.per_share)}*$B$3/$B$4`},
+      {name: "지수pt", group: "금액", width: 10, z: "0.0000", pt: true, desc: "지수 전일 종가(B3) × PDF수량 × 우리 배당 ÷ PDF 합계 평가액(B4)", v: pt, f: (it, r)=> `C${r}*${Number(it.e.per_share)}*$B$3/$B$4`},
       ...pasteCols,
     ];
     const sums = [{head: "", colName: "지수 월물", of: monthOf, exps: [near, next]}, ...(mini ? [{head: "미니 ", colName: "미니 월물", of: miniOf, exps: [mNear, mNext]}] : [])]
@@ -746,8 +750,10 @@ function exportXlsx(pick){
                  ...sums.map(row=> row.flatMap(x=> [x.label, list.reduce((a, it)=> a + (x.of(it) === x.m ? pt(it) || 0 : 0), 0)])), []];
     const s = roundTab(c.name, top, cols, list);
     const col = n=> { const L = XLSX.utils.encode_col(cols.findIndex(x=> x.name === n)); return `$${L}$${top.length + 2}:$${L}$${top.length + 1 + list.length}`; };
-    sums.forEach((row, i)=> row.forEach((x, k)=> Object.assign(s[XLSX.utils.encode_cell({r:4 + i, c:1 + 2 * k})],
-      {t:"n", s:{font:{bold:true}, numFmt:"0.0000"}, f:`SUMIF(${col(x.colName)},"${x.m}",${col("지수pt")})`})));
+    sums.forEach((row, i)=> row.forEach((x, k)=> {
+      s[XLSX.utils.encode_cell({r:4 + i, c:2 * k})].s = PT_SUM;
+      Object.assign(s[XLSX.utils.encode_cell({r:4 + i, c:1 + 2 * k})], {t:"n", s:{...PT_SUM, numFmt:"0.0000"}, f:`SUMIF(${col(x.colName)},"${x.m}",${col("지수pt")})`});
+    }));
   });
   const sheet = (name, head, rows, widths, wrap)=> {   // 목록 탭 — 머리줄 + 줄들, wrap 칸은 줄바꿈
     const s = XLSX.utils.aoa_to_sheet([head, ...rows]);

@@ -84,6 +84,13 @@ def contexts():
         c["human_sigs"] = set(man)
         c["overrides"] = {(d["fy"], d["item"]): float(d["value"]) for d in man.values()
                           if d["verdict"] == "틀림" and "value" in d and not d["item"].startswith("회사 정책")}   # 사람이 고친 재료 값
+    by_group = {}
+    for c in out:
+        if c["group"]:
+            by_group.setdefault(c["group"], []).append(c)
+    for c in out:   # 같은 기업집단 계열사가 선진화 정관 뒤 처음 치른 종류별 배당 회차 — 날짜 판정의 그룹 사례
+        c["group_cases"] = [{"name": s["name"], **r} for s in by_group.get(c["group"], []) if s is not c for t in GROUP
+                            if (since := s["charter_since"].get(GROUP[t])) and (r := next((r for r in s["rounds"] if r["type"] == t and r["record"] > since), None))]
     return out
 
 def view(ctx, cut):
@@ -97,6 +104,7 @@ def view(ctx, cut):
     v["charter_since"] = {g: d for g, d in ctx["charter_since"].items() if d < cut}
     v["splits"] = [x for x in ctx["splits"] if x["date"] < cut]
     v["treasury"] = [x for x in ctx["treasury"] if x["known"] < cut]
+    v["group_cases"] = [r for r in ctx["group_cases"] if (r["decided"] or r["record"]) < cut]
     v["nfin"] = {k: r for k, r in ctx["nfin"].items() if r["seen"] < cut}
     v["results"] = [x for x in ctx["results"] if x["known"] < cut]
     v["cons"] = [x for x in ctx["cons"] if x["date"] < cut]
@@ -191,7 +199,8 @@ def for_date(ctx, t, fy, q):
          "agm": next((a for a in reversed(regular) if a["fy"] == fy), None),
          "prev_agm": next((a for a in reversed(regular) if last and a["fy"] == last["fy"]), None),
          "announce": min(pre) if pre else min(ir) if ir else None,
-         "div_rec": any(lo < n["date"] <= qe for n in ctx["rec_notices"]), "agm_rec": any(lo < d <= qe for d in ctx["agm_records"])}
+         "div_rec": any(lo < n["date"] <= qe for n in ctx["rec_notices"]), "agm_rec": any(lo < d <= qe for d in ctx["agm_records"]),
+         "group": ctx["group"], "group_cases": sorted((r for r in ctx["group_cases"] if r["type"] == t), key=lambda r: r["record"])}
     on = lambda r: (f"{r['fy']} Q{r['q']} 기준일 {iso(r['record'])} — {'결산기말·분기말' if r['fixed'] else '이사회가 따로 정함'}" if r else "",
                     "있음" if r else "없음", (DART_VIEW + r["rcept_no"] if r["rcept_no"] else r["src"]) if r else "")
     day = lambda d: (iso(d), "있음") if d else ("", "없음")
@@ -208,6 +217,8 @@ def for_date(ctx, t, fy, q):
             ("직전 같은 배당", *on(last)),
             ("작년 같은 분기", *on(v["same_q"])),
             ("정관 바꾼 뒤 같은 배당", *on(v["case"])),
+            ("그룹 계열사 정관 바꾼 뒤 첫 같은 배당", " · ".join(f"{r['name']} {iso(r['record'])}({'기말' if r['fixed'] else '이사회 지정'})" for r in v["group_cases"]),
+             "있음" if v["group_cases"] else "없음", f"공정위 기업집단 {v['group']}" if v["group"] else "공정위 공시대상기업집단 아님"),
             ("실적발표 예정일", *day(v["announce"]), "결산실적 예고·IR")]
     if t == "결산배당":
         rows += [("이번 회차 정기주총", *day(v["agm"] and v["agm"]["date"]), ""), ("직전 회차 정기주총", *day(v["prev_agm"] and v["prev_agm"]["date"]), ""),

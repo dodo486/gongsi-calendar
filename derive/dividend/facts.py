@@ -275,7 +275,7 @@ def contexts():
     rate_day = max((d for d in rates if d <= day and futures.RATE in rates[d]), default=None) if day else None
     for code, q in (sq[day] if day else {}).items():
         spreads.setdefault(q["underlying"], {})[code] = {**q, "date": day, "rate": rates[rate_day][futures.RATE] if rate_day else None, "rate_day": rate_day}
-    out = []
+    out, groups = [], store.load("group").get("stocks", {})
     for s in sorted(stocks):
         c, ys = context(s, by.get(s, []), pol.get(s), acc.get(s), agm_records.get(s)), kd.get(s, {})
         agm = {a["fy"]: a["rcept"] for a in c["agms"] if a["kind"] == "agm_result" and a["regular"]}
@@ -304,7 +304,7 @@ def contexts():
                     "earn": earn.get(s, []), "high_div": hd.get(s, {}),
                     "nfin": {k: {**r, "seen": to_date(r["seen"])} for k, r in nfin.get(s, {}).items()},
                     "treasury": sorted(moves.get(s, []), key=lambda m: m["date"]),
-                    "spreads": spreads.get(s, {})})
+                    "spreads": spreads.get(s, {}), "group": groups.get(s, {}).get("group", "")})
     return out
 
 RATIO_KINDS = ("payout", "return")   # 순이익에 곱하는 비율 — 연결·별도가 다른 정책(같은 공시에 "연결 30% 이상, 별도 22%")
