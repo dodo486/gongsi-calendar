@@ -596,7 +596,7 @@ function xlChosen(){   // 고른 칸 + 고를 때 없던 새 칸(켬)
   const on = new Set(s?.on || []), all = new Set(s?.all || []);
   return new Set(BOOK.fields.filter(f=> !all.has(f.name) || on.has(f.name)).map(f=> f.name));
 }
-const XL_PDF = ["kospi200", "kosdaq150", "krx300"];   // 엑셀 지수 탭을 만들 지수(KODEX 200 · KODEX 코스닥150 · TIGER KRX300 PDF) — divpoints.json 의 key
+const XL_PDF = ["kospi200", "kosdaq150", "krx300", "valueup", "k200hc", "battery10"];   // 엑셀 지수 탭을 만들 지수(KODEX 200 · KODEX 코스닥150 · TIGER KRX300 PDF) — divpoints.json 의 key
 const XL_MEMO_KEY = "div.xlsx.memo";   // 엑셀 메모를 처음부터 펼쳐 둘지 — 이 브라우저에만
 function xlMemoShow(){ try{ return JSON.parse(localStorage.getItem(XL_MEMO_KEY) || "false") === true; }catch(_){ return false; } }
 const MEMO_WIDTH = 60;   // 메모 한 줄 최대 폭(영문 글자 기준, 한글은 2) — 넘으면 줄바꿈, 상자 크기는 메모마다 글 양에 맞춤

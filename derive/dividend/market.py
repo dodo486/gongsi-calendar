@@ -13,14 +13,16 @@ def consensus(m):
                                                          + (f" − 올해 이미 정한 배당 {m['paid']:,.0f}원" if m["paid"] else "")}
 
 def spread(m):
-    """선물 스프레드 내재 배당 — 이번 회차 배당락이 스프레드 안(근월물 만기 < 배당락일 ≤ 차월물 만기)일 때만 거꾸로 푼다.
+    """선물 스프레드 내재 배당 — 이번 회차 배당락일이 들어가는 구간의 스프레드(재료가 고름, 가까운 월물 만기 < 배당락일 ≤ 먼 월물 만기)로 거꾸로 푼다.
     SP 이론가 = 차월물 이론가 − 근월물 이론가(core.futures, 각각 배당 없이). 차월물만 배당만큼 싸지므로
     구간 배당 = (SP 이론가 − SP 거래가격) ÷ 배당락일~차월물 만기 이자, 이번 회차 = 구간 배당 − 같은 구간의 다른 확정 배당"""
     s = m["spread"]
-    if not s or not s["inside"]:
+    if not s:
         return None
+    implied = lambda x: (futures.spread_theo(x["spot"], x["rate"], x["days_near"], x["days_far"]) - x["price"]) / futures.carry(x["rate"], x["days_far"] - x["days_ex"]) - s["others"]
     sp_theo = futures.spread_theo(s["spot"], s["rate"], s["days_near"], s["days_far"])
-    return {"value": (sp_theo - s["price"]) / futures.carry(s["rate"], s["days_far"] - s["days_ex"]) - s["others"],
+    daily = [round(implied(x)) if x["price"] is not None else None for x in s["days"]]
+    return {"value": implied(s), "daily": daily, "steady": bool(daily) and None not in daily,   # steady = 기록된 날 모두 체결
             "basis": f"{s['date']} SP {s['near'][2:]}-{s['far'][2:]} {s['how']} {s['price']:,.0f}원(거래 {s['volume']:,.0f}계약) · SP 이론가 {sp_theo:,.0f}원"
                      + (f" · 구간 다른 확정 배당 {s['others']:,}원 뺌" if s["others"] else "")}
 
@@ -31,5 +33,5 @@ def estimate(m):
     out = {}
     for k, (name, f, types) in SOURCES.items():
         if m["t"] in types and (r := f(m)):
-            out[k] = {"name": name, "value": max(round(r["value"]), 0), "basis": r["basis"]}
+            out[k] = {"name": name, "value": max(round(r["value"]), 0), "basis": r["basis"], **{f: r[f] for f in ("daily", "steady") if f in r}}
     return {"market_dps": out}

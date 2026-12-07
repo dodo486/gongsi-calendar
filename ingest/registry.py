@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 from core import universe, store
 from ingest.parsers import dividend as dv, earn_sched as es, earnings as er, capital as cap, corporate as co, kind as kd
-from ingest.feeds import acc_mt, naver_cons, kind_highdiv, kind_dividend, index_pdf, naver_fin, kind_treasury, rate, mktcap, group
+from ingest.feeds import acc_mt, naver_cons, kind_highdiv, kind_dividend, index_pdf, naver_fin, kind_treasury, rate, mktcap, group, holdings
 from ingest import coverage
 from ingest.parsers import policy_llm
 
@@ -57,6 +57,7 @@ DOCS = [
     Doc("cap_rights", ("B",), 365, _has("유상증자결정"), lambda t: cap.parse_cap(t, "유상증자결정"), stocks=universe.watch),
     Doc("cap_bonus", ("B",), 365, _has("무상증자결정"), lambda t: cap.parse_cap(t, "무상증자결정"), stocks=universe.watch),
     Doc("reduction", ("B",), 150, _has("감자결정", "회사분할결정"), co.parse_relist, stocks=universe.watch),
+    Doc("buyback", ("B",), 1100, _own("자기주식취득결정", "자기주식취득신탁계약체결결정"), None),   # 자사주를 사기로 한 결정(직접·신탁·공개매수) — 환원을 현금만 했나(목록 정보만)
     Doc("charter_table", ("A",), 400, _has("사업보고서", "반기보고서", "분기보고서"), dv.parse_policy),
     Doc("kind_halt", ("K1", "K2"), 50, _has("매매거래정지"), kd.parse_halt, stocks=None),
     Doc("kind_action", ("K1", "K2"), 0, lambda c, r: "시장본부" in r["submitter"] or "거래소" in r["submitter"], None, stocks=None),
@@ -69,7 +70,7 @@ def _index_pdf():
     return os.path.exists(universe.PDF_PATH) and os.path.getmtime(universe.PDF_PATH) != before
 
 def _policy_read():
-    """배당 대상 종목의 계획서·주주환원 공시 + 정답 묶음 글을 LLM 이 읽고(안 읽은 것만) 공시 저장본의 정책 줄(rows)로 붙임 — 고배당 표 줄은 그대로"""
+    """배당 대상 종목의 계획서·주주환원 공시 + 정답 묶음 글을 LLM 이 읽고(안 읽은 것만) 공시 저장본의 정책 줄(policy)로 붙임 — 파서 줄(rows: 고배당 표)은 그대로"""
     div = universe.div()
     got = {kind: store.load(kind) for kind in ("plan", "return_plan")}
     docs = [(f"공시: {e.get('name', '')} · 접수일 {e['rcept_dt']} · 제목 {e.get('subject') or e.get('title', '')}", policy_llm.text_of(kind, e))
@@ -80,10 +81,11 @@ def _policy_read():
         st = dict(st)
         for no, e in st.items():
             rows = policy_llm.rows_of(policy_llm.text_of(kind, e)) if e.get("code") in div else None
-            rows = rows is not None and [r for r in e.get("rows", []) if r["kind"] == "high_div"] + [{**r, "text": r.get("quote", "")} for r in rows]
-            if rows is False or rows == e.get("rows"):
+            rows = rows is not None and [{**r, "text": r.get("quote", "")} for r in rows]
+            hd = [r for r in e.get("rows", []) if r.get("kind") == "high_div"]   # 파서 줄은 고배당 표만(옛 판독 줄이 섞여 있던 저장본도 여기서 정리)
+            if rows is False or rows == e.get("policy") and hd == e.get("rows"):
                 continue
-            st[no] = {**e, "rows": rows}
+            st[no] = {**e, "policy": rows, "rows": hd}
             changed = True
         if changed:
             store.save(kind, st)
@@ -100,7 +102,8 @@ FEEDS = [
     Feed("rates", "day", rate.run),
     Feed("mktcap", "day", mktcap.run),
     Feed("policy_read", "pass", _policy_read, after_docs=True),   # 계획서·주주환원 공시 정책 줄 LLM 판독 — 새 글만
-    Feed("group", "day", group.run, after_docs=True),   # 기업집단 — 공정위 소속회사 명단 × DART 법인등록번호
+    Feed("group", "day", group.run, after_docs=True),
+    Feed("holdings", "day", holdings.run, after_docs=True),   # 타법인 출자현황 — 정기보고서마다 가진 다른 회사 주식(자회사 배당수입 재료)   # 기업집단 — 공정위 소속회사 명단 × DART 법인등록번호
     Feed("doc_coverage", "pass", lambda: coverage.run(DOCS), after_docs=True),   # 빠뜨린 공시·못 읽은 숫자·정답 묶음 — 공시를 다 받은 뒤
 ]
 

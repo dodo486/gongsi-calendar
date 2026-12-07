@@ -16,7 +16,7 @@ EXCLUDED = [(re.compile(r"자회사"), "자회사의 공시"),
             (re.compile(r"신탁계약해지"), "자사주 신탁 해지 — 산 주식은 자사주로 남아 배당 받는 주식 수가 안 바뀜")]
 
 GOLD_PATH = os.path.join(os.path.dirname(__file__), "parsers", "dividend_gold.json")
-GOLD_KEYS = ("kind", "slot", "lo", "hi", "fy", "per")
+GOLD_KEYS = ("what", "cash", "slot", "lo", "hi", "fy", "per")
 
 
 def run(docs):

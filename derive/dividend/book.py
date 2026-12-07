@@ -87,7 +87,7 @@ def company_out(ctx, missed, today):
                          "hint": n["hint"], "title": n["title"]} for n in ctx["notices"]][-4:],
             "agms": [{"date": iso(a["date"]), "kind": a["kind"], "regular": a["regular"], "charter": a["charter"]}
                      for a in ctx["agms"]][-4:],
-            "statements": [{**x, "date": iso(x["date"]), "read": policy_text(x["rows"])} for x in ctx["statements"] if x["date"] >= today - datetime.timedelta(days=365)],
+            "statements": [{**x, "date": iso(x["date"]), "read": policy_text(x["rows"] + x["high_div"])} for x in ctx["statements"] if x["date"] >= today - datetime.timedelta(days=365)],
             "policies": [{**p, "date": iso(p["date"]), **({"since": iso(p["since"])} if "since" in p else {}), "said": [[iso(d), no] for d, no in p["said"]]} for p in ctx["policies"] if p["fy"][1] >= today.year - 1],
             "reports": {fy: {"dps": d["dps"]} for fy, d in ctx["years"].items() if fy >= today.year - 1},
             "cons_dps": {fy: c["dps"] for fy in (today.year, today.year + 1) if (c := cons_of(ctx, fy, "dps"))},
@@ -165,25 +165,23 @@ def build():
     used = lambda r, k: [x for x in r.get("amount_inputs", []) if x["item"] != "회사 정책" and x["item"] in r.get("amount_explain", {}).get(k, {}).get("uses", [])]
     mk = lambda r, k: r.get("market_dps", {}).get(k, {})
     gap = lambda r: round((per(r) / c - 1) * 100) if per(r) and (c := mk(r, "cons").get("value")) else ""
-    xl = XL_ID + [("우리 배당(원)", "금액", "우리 예상 금액 — 회사 정책 하한~상한 안의 성향 값. 메모에 근거·특별배당·실적 서프라이즈 가능성", None, 12, per,
+    xl = XL_ID + [("우리 배당(원)", "금액", "회차 예상 금액 — 근거 칸이 우리면 우리 계산(성향 값을 회사 정책 하한~상한 안으로), 시장이면 시장 값. 메모에 근거·특별배당·실적 서프라이즈 가능성", None, 12, per,
                    lambda r: "\n\n".join(x for x in (r.get("amount_basis"), r.get("amount_special"), r.get("amount_surprise")) if x)),
                   ("예상 오차 범위(원)", "금액", "예상 금액에 과거 재현 오차 폭(같은 단계로 정한 과거 회차의 실제 ÷ 예상 분위)을 씌운 범위 — 메모에 몇 회차의 몇 % 분위인지", None, 16,
                    lambda r: f"{g['lo']:,}~{g['hi']:,}" if (g := r.get("amount_spread")) else "",
                    lambda r: f"과거 재현 {g['of']} {g['n']}회차의 실제 ÷ 예상 {g['q'][0]}~{g['q'][1]}% 분위 — 과거 {g['q'][1] - g['q'][0]}%가 이 폭 안" if (g := r.get("amount_spread")) else ""),
-                  ("금액 구분", "금액", "우리 배당을 정한 단계(노란 칸) — 색은 그 값을 낸 쪽의 확실도(설명 탭 금액 구분 표). 메모에 그 확실도 뜻", "amount", 20,
-                   lambda r: f"[{r.get('amount_sure') or AMOUNT_GRADES[r['amount_grade']]['tag']}] {PICKS[r['amount_pick']] if r.get('amount_pick') else r['amount_grade']}" if r.get("amount_grade") in AMOUNT_GRADES else "",
-                   lambda r: AMOUNT_GRADES.get(r.get("amount_grade"), {}).get("desc", "")),
-                  ("적용한 가정", "금액", "우리 배당이 기댄 가정 — 회사가 밝히지 않았는데 우리가 그렇다고 본 것(과거 재현으로 살린 것만)", None, 40,
-                   lambda r: " / ".join(r.get("amount_assume", [])), None),
+                  ("근거", "금액", "우리 배당을 누가 냈나 — 우리(회사가 정한 금액·약속·올해 발언·목표) 또는 시장(우리 근거가 과거 모양·표본뿐이라 컨센, 컨센이 없으면 우리 계산 그대로). 색은 확실도. 메모에 적용한 가정",
+                   "amount", 26,
+                   lambda r: (f"{ev['side']} · {ev['no']} {ev['label']}" if (ev := r.get("amount_evidence")) else "") if r.get("amount_grade") in AMOUNT_GRADES else "",
+                   lambda r: "\n".join(x for x in (AMOUNT_GRADES.get(r.get("amount_grade"), {}).get("desc", ""),
+                                                   "적용한 가정: " + " / ".join(r["amount_assume"]) if r.get("amount_assume") else "",
+                                                   f"우리 계산 {int(r['amount_ours']):,}원" if str(r.get("amount_ours") or "").isdigit() else "") if x)),
                   ("회사 정책 하한~상한(원)", "우리 근거", "회사가 약속한 금액·비율로 계산한 이번 회차 하한~상한(해석 없음). 메모에 쓴 정책·계산·안 쓴 정책", None, 14,
                    lambda r: (f"{b['lo']:,}" if b.get("lo") is not None else "") + ("" if b.get("lo") == b.get("hi") else "~" + (f"{b['hi']:,}" if b.get("hi") is not None else ""))
                    if (b := r.get("amount_band")) else "",
                    lambda r: _signal_memo(r.get("amount_explain", {}).get("policy", {}), used(r, "policy"))),
                   ("성향(원)", "우리 근거", "회사 배당 성향으로 본 이번 회차 값(자르기·단위 맞추기 전). 메모에 계산", None, 12,
-                   lambda r: r.get("amount_habit") or "", lambda r: _signal_memo(r.get("amount_explain", {}).get("habit", {}), used(r, "habit"))),
-                  ("고배당 유지", "우리 근거", "작년 고배당기업 — 회사의 유지 의지 등급(1 올해 약속·2 올해 발언·3 작년 의도적 행동이면 요건 금액까지, 4 근거 없음·5 포기면 안 올림)과 올해도 요건을 맞추는 이번 회차 금액. 메모에 근거 원문", None, 22,
-                   lambda r: (h["grade"] + f" · 요건 {h['need']:,}원" + (" → 반영" if h["keep"] else "")) if (h := r.get("amount_hd")) else "",
-                   lambda r: r["amount_hd"]["why"] if r.get("amount_hd") else "")] \
+                   lambda r: r.get("amount_habit") or "", lambda r: _signal_memo(r.get("amount_explain", {}).get("habit", {}), used(r, "habit")))] \
         + [(f"{name}(원)", "시장", f"시장 배당 — {name}(우리 배당과 따로 구함). 메모에 근거", None, 12,
             lambda r, k=k: mk(r, k).get("value", ""), lambda r, k=k: mk(r, k).get("basis", "")) for k, (name, _, _) in SOURCES.items()] \
         + [("우리−컨센(%)", "시장", "우리 배당이 컨센보다 몇 % 큰가(−면 작음) — 차이가 큰 회차가 토의 대상", None, 10, gap, None)]
@@ -224,8 +222,8 @@ READ = {
                                                   h.get("charter") and f"정관: {_ox(h['charter'])}"] if x),
     "agm_result": lambda h: " · ".join(x for x in [f"{'정기' if h.get('regular') else '임시'}주총 {h.get('agm_date', '')}",
                                                     h.get("rejected") and "부결", h.get("charter") and f"정관: {_ox(h['charter'])}"] if x),
-    "plan": lambda h: policy_text(h.get("rows")) or " ".join(h.get("lines") or [])[:500],
-    "return_plan": lambda h: policy_text(h.get("rows")) or "배당 숫자 못 읽음",
+    "plan": lambda h: policy_text(h.get("policy", []) + h.get("rows", [])) or " ".join(h.get("lines") or [])[:500],
+    "return_plan": lambda h: policy_text(h.get("policy")) or "배당 숫자 못 읽음",
     "split": lambda h: f"1주 → {h['factor']:g}주 · 효력발생일 {h['effective']}" if h.get("factor") else "비율 못 읽음",
 }
 

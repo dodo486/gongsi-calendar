@@ -3,7 +3,7 @@
 - 키: dart_key.txt
 - TLS 는 net(사내망 대응), 저장·경로는 base 를 쓴다
 """
-import io, json, os, re, sys, time, datetime, threading, zipfile, urllib.request, urllib.error, ssl, http.client
+import html, io, json, os, re, sys, time, datetime, threading, zipfile, urllib.request, urllib.error, ssl, http.client
 from core import store
 from core.krx_cal import ymd, days_ago
 from core.paths import BASE, save_json, load_json, CACHE_DIR
@@ -66,7 +66,7 @@ def fetch_range(bgn, end, corp_cls, pblntf_ty=None, strict=False, tries=5):
 # ── 공시 목록 저장본 — 받은 구간은 다시 받지 않는다 ──
 LIST_PATH = os.path.join(store.DIR, "dart_listing.json")   # 목록 자체도 사실 — 계산이 저장소로 읽음
 LIST_FIELDS = ("rcept_no", "rcept_dt", "report_nm", "stock_code", "corp_name", "corp_cls", "flr_nm")
-LIST_RETAIN = {"I": 830, "A": 430, "B": 400}   # 유형별 보관 일수 — 가장 길게 쓰는 곳(리서치 이력 800일 등) + 여유
+LIST_RETAIN = {"I": 830, "A": 430, "B": 1130}   # 유형별 보관 일수 — 가장 길게 쓰는 곳(리서치 이력 800일 등) + 여유
 RECHECK_DAYS = 3                              # 늦게 올라오는 접수 대비 끝 며칠은 매번 다시
 _DAY = datetime.timedelta(days=1)
 _list_lock = threading.Lock()
@@ -164,12 +164,12 @@ def doc_text(rcept_no):
 
 CORP_PATH = os.path.join(CACHE_DIR, "corp_codes.json")
 _corp = None
-def corp_code(stock):
-    """종목코드 → DART 고유번호 (corpCode.xml, 7일 캐시)"""
+def _corp_table():
+    """상장사 DART 고유번호 표(corpCode.xml, 7일 캐시) — {종목코드: 고유번호, "_names": {회사명: 종목코드}}"""
     global _corp
     if _corp is None:
         cached = load_json(CORP_PATH, {})
-        if cached.get("_ts", "") >= ymd(days_ago(7)):
+        if cached.get("_ts", "") >= ymd(days_ago(7)) and "_names" in cached:
             _corp = cached
     if _corp is None:
         try:
@@ -179,16 +179,36 @@ def corp_code(stock):
             if not os.path.exists(CORP_PATH):
                 raise   # 표가 없음 — '고유번호 없음'("")과 구분해 호출부가 실패로 다루게
             _corp = load_json(CORP_PATH, {})
-            return _corp.get(stock, "")
+            return _corp
         xml = zf.read(zf.namelist()[0]).decode("utf-8")
-        _corp = {"_ts": ymd(datetime.date.today())}
+        _corp = {"_ts": ymd(datetime.date.today()), "_names": {}}
         for m in re.finditer(r"<list>(.*?)</list>", xml, re.S):
             sc = re.search(r"<stock_code>\s*(\S+?)\s*</stock_code>", m.group(1))
             cc = re.search(r"<corp_code>\s*(\d+)\s*</corp_code>", m.group(1))
+            nm = re.search(r"<corp_name>\s*(.*?)\s*</corp_name>", m.group(1))
             if sc and cc and re.fullmatch(r"[0-9A-Z]{6}", sc.group(1)):   # 2025~ 신규 상장은 영문 섞인 코드(0009K0)
                 _corp[sc.group(1)] = cc.group(1)
+                _corp["_names"][corp_name(nm.group(1))] = sc.group(1)
         save_json(CORP_PATH, _corp)
-    return _corp.get(stock, "")
+    return _corp
+
+def corp_code(stock):
+    """종목코드 → DART 고유번호"""
+    return _corp_table().get(stock, "")
+
+def corp_name(name):
+    """회사명 맞추기용 — HTML 기호를 풀고 법인 표기(㈜·(주)·주식회사)·괄호 설명("(구 삼성엔지니어링)")·띄어쓰기를 뺀 이름"""
+    return re.sub(r"㈜|\(주\)|주식회사|\([^)]*\)|\s", "", html.unescape(name))
+
+def listed_code(name, legal=None):
+    """회사명 → 상장 종목코드(없으면 "") — 타법인 출자현황의 피출자 회사를 상장사로 잇기. legal = {정식 명칭: 종목코드}(DART 회사 정보, "삼성생명보험(주)")도 맞춤"""
+    n = corp_name(name)
+    return _corp_table().get("_names", {}).get(n) or (legal or {}).get(n, "")
+
+def legal_name(stock):
+    """종목코드 → DART 회사 정보의 정식 명칭("삼성생명보험(주)"), 못 받으면 """""
+    corp = corp_code(stock)
+    return corp and api({"crtfc_key": KEY, "corp_code": corp}, "company").get("corp_name", "") or ""
 
 def periodic(corp, since):
     """한 회사의 정기보고서 목록(정정 포함, since 접수부터) — 행마다 first = 같은 보고서(정정 전·후, 이름의 [정정] 앞붙임 뺀 것)의 처음 접수일"""

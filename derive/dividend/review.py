@@ -54,7 +54,7 @@ def build():
             if int(r["quarter"][:4]) in range(s["value"]["fy"][0] or 0, (s["value"]["fy"][1] or 9999) + 1) and r["div_type"] == "결산배당":
                 v = s["value"]
                 add(r, "회사 정책", s["text"], "빠짐", "판독자 제안", s.get("note", ""), s["sig"], True,
-                    {"label": "빠짐 인정(정책 넣기)", "verdict": "빠짐 인정", "row": {k: v.get(k) for k in ("kind", "slot", "lo", "hi", "fy")}})
+                    {"label": "빠짐 인정(정책 넣기)", "verdict": "빠짐 인정", "row": {k: v.get(k) for k in ("what", "base", "cash", "slot", "lo", "hi", "fy")}})
     decided = {(d["code"], d["sig"]) for d in load_json(DIV_CHECKED_PATH, {}).get("decisions", []) if d["by"] in ("사람", "리서치")}
     research = {}   # 하네스 리서치 대기열 — 회사 정책 계산에 못 쓴 줄(open) · 같은 원문을 다른 칸으로 읽은 줄. 정해지면(리서치·사람 판정) 빠짐
     for r in book.get("rows", []):

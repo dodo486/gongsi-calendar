@@ -12,6 +12,12 @@ INDICES = [   # quote_code = 시세 허브 KRX 지수 시세 코드, fut = 지�
      "src": "kodex", "fid": "2ETF54", "level_fund": "KR7232080002"},   # 지수 종가: TIGER 코스닥150
     {"key": "krx300", "name": "KRX300", "etf": "TIGER KRX300", "etf_code": "292160",
      "src": "tiger", "fund": "KR7292160009", "level_fund": "KR7292160009"},
+    {"key": "valueup", "name": "코리아밸류업", "etf": "TIGER 코리아밸류업", "etf_code": "496080",
+     "src": "tiger", "fund": "KR7496080003", "level_fund": "KR7496080003"},
+    {"key": "k200hc", "name": "코스피200헬스케어", "etf": "TIGER 200 헬스케어", "etf_code": "227540",
+     "src": "tiger", "fund": "KR7227540002", "level_fund": "KR7227540002"},
+    {"key": "battery10", "name": "2차전지TOP10", "etf": "TIGER 2차전지TOP10", "etf_code": "364980",
+     "src": "tiger", "fund": "KR7364980003", "level_fund": "KR7364980003"},
 ]
 PDF_PATH = os.path.join(DATA_DIR, "store", "index_pdf.json")   # 지수 PDF 원천(ingest.feeds.index_pdf) — 저장소에 둠
 

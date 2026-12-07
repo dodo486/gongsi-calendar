@@ -157,7 +157,7 @@ def check():
             continue
         fy = int(e["quarter"][:4])
         pol = [p for p in book["companies"].get(e["code"], {}).get("policies", []) if p["fy"][0] <= fy <= p["fy"][1] and p["slot"] in ("연간", "결산") and p.get("strength") not in UNSURE
-               and (p["kind"] == "cash" or p["kind"] == "dps" and p["hi"])]
+               and p["cash"] == "배당" and (p.get("regular") or "정규") == "정규" and (p["what"] == "총액" or p["what"] == "주당" and p["hi"])]
         if pol and not e.get("amount_explain", {}).get("policy", {}).get("used"):
             warn(f"예상 {e['name']}({e['code']}) {e['quarter']}", f"회사 정책({pol[-1]['date']} {pol[-1]['title']})이 걸렸는데 금액에 못 씀 — {e['amount_basis']}")
 
@@ -180,7 +180,7 @@ def check():
     queue = load_json(DIV_QUEUE_PATH, {})
     seen_q = {}
     for x in queue.get("items", []):   # 사람에게 보이는 줄이 읽히나·겹치나 — 날 숫자·영어 종류·None, 같은 회사 같은 글
-        if re.search(r"\d{9,}|None|(?:dps|cash|payout|return|budget|buyback|high_div)", f"{x['item']} {x['value']}"):
+        if re.search(r"\d{9,}|None|(?:high_div|hd_keep)", f"{x['item']} {x['value']}"):
             err(f"확인 목록 {x['name']}({x['code']})", f"사람이 못 읽는 값 — {x['item']}: {x['value']}")
         k = (x["code"], x["item"], x["value"])
         if k in seen_q:
@@ -196,15 +196,15 @@ def check():
         last = {int(fy): rep.get("dps") for fy, rep in c.get("reports", {}).items()}   # 사업보고서 연간 DPS — 실제 배당 정답
         for p in c.get("policies", []):
             src = f"{p['date']} {p.get('title', '')[:30]}"
-            if p["kind"] in ("payout", "return") and any(v is not None and not 1 <= v <= 100 for v in (p.get("lo"), p.get("hi"))):
+            if p["what"] == "비율" and p["base"] not in ("작년DPS", "작년총액", "기준해DPS") and any(v is not None and not 1 <= v <= 100 for v in (p.get("lo"), p.get("hi"))):
                 warn(w, f"비율 {p.get('lo')}~{p.get('hi')}% 가 1~100% 밖 — {src}")
             ref = last.get(p["fy"][0] - 1)
-            if p["kind"] == "dps" and ref and (p.get("hi") or p.get("lo") or 0) > POLICY_JUMP * ref:
+            if p["what"] == "주당" and ref and (p.get("hi") or p.get("lo") or 0) > POLICY_JUMP * ref:
                 warn(w, f"주당 {p.get('hi') or p.get('lo'):,.0f}원이 작년 연간 {ref:,.0f}원의 {POLICY_JUMP}배 넘음 — 단위·종류 확인 · {src}")
             if p["fy"][0] and p["fy"][0] > int(p["date"][:4]) + 5:
                 warn(w, f"사업연도 {p['fy']} 가 공시일({p['date']})보다 5년 넘게 뒤 — {src}")
             for fy in (f for f in range(p["fy"][0], p["fy"][1] + 1) if last.get(f) and int(p["date"][:4]) <= f):
-                if p["kind"] == "dps" and p["slot"] == "연간":
+                if p["what"] == "주당" and p["cash"] == "배당" and p["slot"] == "연간" and (p.get("regular") or "정규") == "정규" and p.get("strength") not in UNSURE:
                     if p.get("hi") and last[fy] != p["hi"]:
                         warn(w, f"{fy} 실제 연간 {last[fy]:,.0f}원(사업보고서) ≠ 정책 주당 {p['hi']:,.0f}원 — 파싱·정책 변경 확인 · {src}")
                     elif not p.get("hi") and last[fy] < p["lo"]:
@@ -281,7 +281,7 @@ def check():
     # ── 고배당기업: KIND 목록 ↔ 우리가 읽은 공시 ──
     hd_gap, n_hd = [], 0
     for c in facts.contexts():
-        said = {r["fy"][0] - 1: r["on"] for st in c["statements"] for r in st["rows"] if r["kind"] == "high_div" and r["fy"][0]}   # 우리가 읽은 공시: 사업연도 → 해당?
+        said = {r["fy"][0] - 1: r["on"] for st in c["statements"] for r in st["high_div"] if r["fy"][0]}   # 우리가 읽은 공시: 사업연도 → 해당?
         for fy, h in c["high_div"].items():   # KIND 고배당기업 목록 ↔ 우리가 읽은 그 공시 — 빠뜨리거나 잘못 읽은 공시
             n_hd += 1
             if said.get(fy) is not True:

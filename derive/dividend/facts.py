@@ -124,9 +124,11 @@ def context(stock, entries, policy, acc, agm_records):
         elif k in ("agm_call", "agm_result") and e.get("agm_date"):
             agms.append({"date": to_date(e["agm_date"]), "kind": k, "rcept": rd, "charter": e.get("charter"),
                          "regular": e.get("regular", False), "rejected": e.get("rejected", False)})
-        elif k in ("plan", "return_plan") and (e.get("lines") or e.get("rows") or e.get("text")):
+        elif k in ("plan", "return_plan") and (e.get("lines") or e.get("rows") or e.get("policy") or e.get("text")):
             statements.append({"date": rd, "kind": k, "title": e.get("subject") or e.get("title", ""), "rcept_no": e["rcept_no"],
-                               "lines": e.get("lines", []), "text": e.get("text", ""), "rows": e.get("rows", [])})
+                               "lines": e.get("lines", []), "text": e.get("text", ""),
+                               "rows": [{**r, "regular": REGULAR.get(r.get("regular"), r.get("regular"))} for r in e.get("policy", [])],
+                               "high_div": [r for r in e.get("rows", []) if r.get("kind") == "high_div"]})
 
     filings = assemble([{**e, "div_type": e.get("div_type") or ""} for e in entries if e["kind"] in ("decision", "record")], acc)
     rounds = []
@@ -148,8 +150,8 @@ def context(stock, entries, policy, acc, agm_records):
             add(t, record, decided, dps="", pay=None, src="정기보고서 표", rcept_no="", note=[], total=0)
             seen.add((t, record))
     rounds.sort(key=lambda r: r["record"])
-    tells = {(row["fy"][0], row["slot"], row["kind"], row["lo"]): (st["date"], row) for st in statements for row in st["rows"]
-             if row["kind"] in ("cash", "dps") and row.get("lo") and row["fy"][0] and "특별" in (row.get("text") or "")}   # 회사가 밝힌 특별배당 금액(같은 내용 여러 공시는 하나)
+    tells = {(row["fy"][0], row["slot"], row["what"], row["lo"]): (st["date"], row) for st in statements for row in st["rows"]
+             if row["what"] in ("총액", "주당") and row["cash"] == "배당" and row["regular"] == "특별" and row.get("lo") and row["fy"][0]}   # 회사가 밝힌 특별 몫 금액(같은 내용 여러 공시는 하나) — 정규를 합친 금액(합계)은 몫을 몰라 안 씀
     for r in rounds:
         r["fixed"] = r["record"] == r["qe"]
         r["amount_first"] = bool(r["decided"] and r["decided"] < r["record"])
@@ -159,8 +161,8 @@ def context(stock, entries, policy, acc, agm_records):
         said = next((int(m.group(1).replace(",", "")) for n in r["note"] if (m := re.search(r"([\d,]+)원\)?\s*이\s*특별배당", n))), None)
         tell = dps and next((k for k, (d, row) in tells.items() if k[0] == r["fy"] and (r["type"].startswith(row["slot"]) or row["slot"] == "연간") and d <= (r["decided"] or r["record"])), None)
         row = tell and tells.pop(tell)[1]
-        stated = min(dps, said if said is not None else dps if any("특별배당" in n for n in r["note"]) else row["lo"] if row and row["kind"] == "dps"
-                     else row["lo"] * dps / r["total"] if row and r["total"] else 0)   # 회사가 밝힌 주당 특별배당 — 비고의 금액 > 비고가 회차 전부라 함 > 계획 공시
+        stated = min(dps, said if said is not None else dps if any("특별배당" in n for n in r["note"]) else row["lo"] if row and row["what"] == "주당"
+                     else row["lo"] * dps / r["total"] if row and r["total"] else 0)   # 회사가 밝힌 주당 특별배당 — 비고의 금액 > 비고가 회차 전부라 함 > 계획 공시의 특별 몫
         r["special"] = max(stated, dps - prior[-1]) if r["type"] != "결산배당" and spiked(prior, dps - stated) else stated   # 남은 몫이 분기·중간 패턴을 벗어나면 직전 정규 몫을 넘는 만큼 특별(결산 큰 인상은 2024 결산 2배 인상 24회 중 17회 다음 해 유지라 정규)
     for a in agms:
         a["fy"] = slot_of("결산배당", a["date"], acc)[0]
@@ -270,11 +272,16 @@ def contexts():
             if e["code"] in stocks:
                 filed.setdefault(e["code"], []).append((name, e))
     since = to_date(min((e["rcept_dt"] for e in store.load("decision").values()), default="99991231"))
-    sq, rates = store.load("spread_quotes"), store.load("rates")
-    spreads, day = {}, max(sq, default=None)   # 종목: {스프레드 코드: 가장 최근 날의 시세 + 그날까지 고시된 금리} — ingest/feeds/spread·rate
-    rate_day = max((d for d in rates if d <= day and futures.RATE in rates[d]), default=None) if day else None
+    sq, rates, hold, cap = store.load("spread_quotes"), store.load("rates"), store.load("holdings"), store.load("mktcap").get("cap", {})
+    bought = {}
+    for e in store.load("buyback").values():   # 자사주 취득 결정 공시(DART 주요사항 — 직접·신탁·공개매수)
+        bought.setdefault(e["code"], []).append(to_date(e["rcept_dt"]))
+    spreads, day = {}, max(sq, default=None)   # 종목: {스프레드 코드: 가장 최근 날의 시세 + 그날까지 고시된 금리 + days 날마다(기초자산 가격을 받은 날)} — ingest/feeds/spread·rate
+    rate_of = lambda d: max((x for x in rates if x <= d and futures.RATE in rates[x]), default=None)
     for code, q in (sq[day] if day else {}).items():
-        spreads.setdefault(q["underlying"], {})[code] = {**q, "date": day, "rate": rates[rate_day][futures.RATE] if rate_day else None, "rate_day": rate_day}
+        spreads.setdefault(q["underlying"], {})[code] = {**q, "date": day, "rate": rates[rate_of(day)][futures.RATE] if rate_of(day) else None, "rate_day": rate_of(day),
+                                                         "days": [{**sq[d][code], "date": d, "rate": rates[rate_of(d)][futures.RATE]} for d in sorted(sq)
+                                                                  if code in sq[d] and sq[d][code].get("spot") and rate_of(d)]}
     out, groups = [], store.load("group").get("stocks", {})
     for s in sorted(stocks):
         c, ys = context(s, by.get(s, []), pol.get(s), acc.get(s), agm_records.get(s)), kd.get(s, {})
@@ -304,35 +311,46 @@ def contexts():
                     "earn": earn.get(s, []), "high_div": hd.get(s, {}),
                     "nfin": {k: {**r, "seen": to_date(r["seen"])} for k, r in nfin.get(s, {}).items()},
                     "treasury": sorted(moves.get(s, []), key=lambda m: m["date"]),
-                    "spreads": spreads.get(s, {}), "group": groups.get(s, {}).get("group", "")})
+                    "spreads": spreads.get(s, {}), "group": groups.get(s, {}).get("group", ""),
+                    "holdings": sorted(({**h, "known": to_date(h["known"])} for h in hold.get(s, {}).values()), key=lambda h: h["end"]),   # 가진 다른 회사 주식(정기보고서마다)
+                    "mktcap": cap.get(s), "buybacks": sorted(bought.get(s, []))})
     return out
 
-RATIO_KINDS = ("payout", "return")   # 순이익에 곱하는 비율 — 연결·별도가 다른 정책(같은 공시에 "연결 30% 이상, 별도 22%")
-NET_BASES = ("연결", "별도")   # 우리가 아는 분모(순이익) — 조정 이익·FCF·배당수입 등은 금액으로 못 바꿈
+REGULAR = {True: "정규", False: "특별", None: "정규"}   # 판독 regular — 옛 판(참·거짓)과 새 판(정규·특별·합계)
+RATIO_INCOME = ("연결", "별도")   # 비율의 기준 중 순이익 — 기준을 안 밝힌 비율("배당성향 30%")은 둘 다로 읽음(모든 해석)
+CASH_NAME = {"배당": "현금배당", "배당+자사주": "주주환원(배당+자사주)", "자사주": "자사주 매입", "모름": "주주환원(배당만인지 모름)"}
+BASE_NAME = {"연결": "연결 지배순이익", "별도": "별도 순이익", "조정": "조정 순이익", "FCF": "잉여현금흐름(FCF)", "배당수입": "자회사 배당수입",
+             "영업이익": "영업이익", "EBITDA-CAPEX": "EBITDA−CAPEX", "시가총액": "시가총액", "작년DPS": "작년 주당배당금", "작년총액": "작년 현금배당 총액",
+             "기준해DPS": "기준해 주당배당금", "사건금액": "사건 금액", "기타": "기타 값", None: "순이익(연결·별도 안 밝힘)"}
 
 def said_bases(rows):
-    """회사가 비율마다 밝힌 기준 {kind: 연결·별도·조정} — 오래된 것부터 받은 정책 줄에서 마지막으로 밝힌 것(기준 안 적은 같은 비율 줄이 물려받음)"""
-    return {r["kind"]: r["base"] for r in rows if r.get("base") in NET_BASES + ("조정",) and r["kind"] in RATIO_KINDS}
+    """회사가 비율마다 밝힌 순이익 기준 {(what, cash): 연결·별도·조정} — 오래된 것부터 받은 정책 줄에서 마지막으로 밝힌 것(기준 안 적은 같은 비율 줄이 물려받음)"""
+    return {(r["what"], r["cash"]): r["base"] for r in rows if r.get("what") == "비율" and r.get("base") in RATIO_INCOME + ("조정",)}
 
 def _base(p, said):
-    """정책 기준 — 비율만: 판독이 읽은 기준(연결·별도·조정) > 그 회사가 같은 비율에 밝힌 기준(said_bases) > 연결. 금액(주당·총액·고배당 표)은 기준 없음"""
-    if p["kind"] not in RATIO_KINDS:
-        return ""
-    return p.get("base") or said.get(p["kind"]) or "연결"
+    """정책 기준 — 비율만: 판독이 읽은 기준 > 그 회사가 같은 비율에 밝힌 순이익 기준(said_bases) > 없음(연결·별도 둘 다로 읽음)"""
+    if p["what"] != "비율":
+        return None
+    return p.get("base") or said.get((p["what"], p["cash"]))
 
 def policy_sig(p):
-    """정책 사실 열쇠 — 종류·칸·하한·상한·사업연도(출처 공시는 빼고: 여러 공시가 같은 말을 하면 한 사실). 값이 바뀌면 열쇠도 바뀌어 다시 확인 목록에"""
-    return f"{p['kind']}|{p['slot']}|{float(p['lo']) if p.get('lo') is not None else None}|{float(p['hi']) if p.get('hi') is not None else None}|{p['fy'][0]}-{p['fy'][1]}|{p['base']}" + (f"|{p['on']}" if "on" in p else "")
+    """정책 사실 열쇠 — 무엇·기준·돈·칸·하한·상한·사업연도(출처 공시는 빼고: 여러 공시가 같은 말을 하면 한 사실). 값이 바뀌면 열쇠도 바뀌어 다시 확인 목록에"""
+    f = lambda v: float(v) if v is not None else None
+    return f"{p['what']}|{p['base']}|{p['cash']}|{p['slot']}|{f(p.get('lo'))}|{f(p.get('hi'))}|{p['fy'][0]}-{p['fy'][1]}"
 
 def fact_of(r, date):
-    """공시 원문의 정책 줄 → 정책 사실 (공시일 기준). 사업연도 채움(_fys), 기간 합은 해마다로(per 기간 → 합 ÷ 해 수),
-    이미 배당을 정한 사업연도만 말하면 지난 실적이라 None — 공시 전 해는 1~3월(결산 배당 정하기 전)까지만 정책"""
+    """공시 원문의 정책 줄 → 정책 사실 (공시일 기준). 사업연도 채움(_fys, 원문이 밝힌 사업연도는 fy_said), 기간 합 금액은 해마다로
+    (per 기간 → (합 − 이미 집행한 done) ÷ 남은 해 수 — 비율의 기간 합("기간 누적 FCF의 50%")은 해마다로 못 나눠 per 기간 그대로), 이미 배당을 정한 사업연도만 말하면 지난 실적이라 None —
+    공시 전 해는 1~3월(결산 배당 정하기 전)까지만 정책"""
     fy = [date.year, date.year + r["years"] - 1] if r.get("years") and not r["fy"][0] else _fys(r["fy"], date)   # "3년간 300억원" — 공시한 해부터
     if fy[1] < date.year - (1 if date.month <= 3 else 0):
         return None
-    n = max(fy[1] - fy[0] + 1, 1) if r.get("per") == "기간" and r["kind"] not in RATIO_KINDS else 1   # 비율은 기간 합이 없음
-    return {**r, "fy": fy, "per": "해", "lo": r["lo"] / n if r.get("lo") else r.get("lo"), "hi": r["hi"] / n if r.get("hi") else r.get("hi"),
-            **({"total": (r.get("lo"), r.get("hi"))} if n > 1 else {})}
+    if r.get("per") == "기간" and r["what"] != "비율" and fy[1] > fy[0]:
+        start = max(fy[0], date.year) if r.get("done") else fy[0]
+        n, d = fy[1] - start + 1, r.get("done") or 0
+        part = lambda v: v and max(v - d, 0) / n
+        return {**r, "fy": [start, fy[1]], "fy_said": r["fy"], "per": "해", "lo": part(r.get("lo")), "hi": part(r.get("hi")), "total": (r.get("lo"), r.get("hi"), d, n)}
+    return {**r, "fy": fy, "fy_said": r["fy"], "per": "기간" if r.get("per") == "기간" and r["what"] == "비율" and fy[1] > fy[0] else "해"}
 
 def _fys(fy, date):
     """정책 줄의 사업연도 [첫, 끝] — 안 밝힌 첫 해는 공시한 해, 안 밝힌 끝은 첫 해부터 POLICY_YEARS 개"""
@@ -341,24 +359,26 @@ def _fys(fy, date):
 
 def policy_text(rows):
     """정책 줄 → 사람이 읽는 한 줄 (재료표·확인 목록·참고 공시 탭·화면)"""
-    unit = {"dps": "원", "cash": "원", "budget": "원", "buyback": "원", "payout": "%", "return": "%"}
-    name = {"dps": "주당", "cash": "현금배당 총액", "budget": "총주주환원(자사주 포함)", "buyback": "자사주 매입",
-            "payout": "배당성향", "return": "총주주환원율(자사주 포함)"}
     out = []
     for r in rows or []:
-        if r["kind"] == "high_div":
+        if r.get("kind") == "high_div":
             out.append(f"고배당기업 {'해당' if r['on'] else '미해당'}")
             continue
-        if r["kind"] == "hd_keep":
+        if r.get("kind") == "hd_keep":
             out.append(f"고배당 요건 {'유지' if r['on'] else '포기'}를 밝힘 ({r['fy'][0]})")
             continue
-        v = lambda x: (f"{x:,g}" if unit[r["kind"]] == "%" or r["kind"] == "dps" else f"{x / 1e12:,g}조" if x >= 1e12 else f"{x / 1e8:,.0f}억") + unit[r["kind"]]
+        pct = r["what"] == "비율"
+        v = lambda x: f"{x:,g}%" if pct else f"{x:,g}원" if r["what"] == "주당" else f"{x / 1e12:,g}조원" if x >= 1e12 else f"{x / 1e8:,.0f}억원"
         rng = (f"{v(r['lo'])}" if r["lo"] == r["hi"] else f"{v(r['lo'])} 이상" if r["hi"] is None else f"{v(r['hi'])} 이하" if r["lo"] is None
                else f"{v(r['lo'])}~{v(r['hi'])}")
-        fy = r["fy"] if isinstance(r["fy"], list) else [None, None]
-        total = r.get("total") and f" ({fy[1] - fy[0] + 1}년 합 {v(r['total'][0] or r['total'][1])} ÷ {fy[1] - fy[0] + 1})"
-        out.append(f"{'' if r['slot'] == '연간' else r['slot'] + ' '}{name[r['kind']]} {rng}{total or ''}"
-                   + ("" if not any(fy) else f" ({fy[0]})" if fy[0] == fy[1] else f" ({fy[0] or ''}~{fy[1] or ''})"))
+        what = (f"{CASH_NAME[r['cash']]} = {str(r['avg']) + '개년 평균 ' if (r.get('avg') or 1) > 1 else ''}{BASE_NAME.get(r.get('base'), r.get('base'))}" + (f"({r['base_year']})" if r.get("base_year") else "")
+                + (f"({r['event']})" if r.get("event") else "") + " ×" if pct else f"{'주당 ' if r['what'] == '주당' else ''}{CASH_NAME[r['cash']]}{' 총액' if r['what'] == '총액' else ''}")
+        fy = r["fy"] if isinstance(r.get("fy"), list) else [None, None]
+        t = r.get("total")
+        total = t and f" ({t[3]}년 몫: 합 {v(t[0] or t[1])}" + (f" − 집행 {v(t[2])}" if t[2] else "") + f" ÷ {t[3]})"
+        out.append(f"{'' if r['slot'] == '연간' else r['slot'] + ' '}{what} {rng}{total or ''}" + {"특별": " [특별]", "합계": " [정규+특별 합계]"}.get(r.get("regular"), "")
+                   + ("" if not any(fy) else f" ({fy[0]})" if fy[0] == fy[1] else f" ({fy[0] or ''}~{fy[1] or ''})")
+                   + (f" [{r['strength']}]" if r.get("strength") in ("목표", "검토") else ""))
     return " · ".join(out)
 
 # ── 사실 조회 — 재료(inputs)는 장부·시장 사실을 여기서만 읽는다 ──
