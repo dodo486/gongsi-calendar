@@ -718,12 +718,15 @@ function exportXlsx(pick){
     paste("배당금2", 10, e=> Number(e.per_share)),
     paste("배당매수일", 11, e=> e.confirm_date),
   ];
+  const [mNear, mNext] = EXP.filter(x=> (x.type === "선·옵 동시만기" || x.type === "옵션만기") && x.date > DP.today).map(x=> x.date).sort();   // 미니코스피200 — 매월 만기
   pdfs.forEach(c=> {   // 지수 탭 — 오늘자 ETF PDF 구성종목(평가액 큰 순)마다 회차 줄, 회차 없으면 빈 줄 하나. 지수pt·월물 합계는 이 탭 B3 지수 종가·B4 합계 평가액을 보는 수식
     const list = c.pdf.slice().sort((a, b)=> b.value - a.value).flatMap(p=> {
       const es = picked.filter(e=> e.code === p.code).sort((a, b)=> a.ex_date.localeCompare(b.ex_date));
       return es.length ? es.map(e=> ({e, p})) : matchQ(p) ? [{e: null, p}] : [];
     }).sort((a, b)=> !a.e - !b.e);   // 대상 회차 없는 종목은 아래로
     const monthOf = it=> it.e ? (it.e.ex_date <= near ? "근월물" : "차월물") : "";
+    const miniOf = it=> it.e ? (it.e.ex_date <= mNear ? "근월물" : it.e.ex_date <= mNext ? "차월물" : "") : "";
+    const mini = c.key === "kospi200";   // 미니코스피200 은 같은 지수·PDF — 코스피200 탭에 같이
     const pt = it=> it.e && Number(it.e.per_share) ? c.index_close * it.p.qty * Number(it.e.per_share) / c.pdf_value : "";
     const cols = [
       {name: "종목코드", group: "종목", width: 9, v: it=> "A" + it.p.code},
@@ -733,16 +736,18 @@ function exportXlsx(pick){
       {name: "비중(%)", group: "종목", width: 9, z: "0.000", desc: "평가액 ÷ PDF 합계 평가액(B4)", v: it=> it.p.value / c.pdf_value * 100, f: (it, r)=> `D${r}/$B$4*100`},
       ...bookCols.filter(f=> f.name !== "종목코드" && f.name !== "종목명"),
       {name: "지수 월물", group: "금액", width: 9, desc: `배당락일이 든 선·옵 동시만기 — 근월물 ${near} · 차월물 ${next}`, v: monthOf},
+      ...(mini ? [{name: "미니 월물", group: "금액", width: 9, desc: `미니코스피200 — 배당락일이 든 매월 만기, 근월물 ${mNear} · 차월물 ${mNext}`, v: miniOf}] : []),
       {name: "지수pt", group: "금액", width: 10, z: "0.0000", desc: "지수 전일 종가(B3) × PDF수량 × 우리 배당 ÷ PDF 합계 평가액(B4)", v: pt, f: (it, r)=> `C${r}*${Number(it.e.per_share)}*$B$3/$B$4`},
       ...pasteCols,
     ];
-    const months = [["근월물", near], ["차월물", next]];
+    const sums = [{head: "", colName: "지수 월물", of: monthOf, exps: [near, next]}, ...(mini ? [{head: "미니 ", colName: "미니 월물", of: miniOf, exps: [mNear, mNext]}] : [])]
+      .map(g=> ["근월물", "차월물"].map((m, k)=> ({...g, m, label: `${g.head}${m} 배당pt (${g.exps[k]} 만기)`})));   // 요약 줄마다 근월물·차월물
     const top = [["ETF", `${c.etf} (${c.etf_code})`], ["PDF 기준일", c.pdf_date], ["지수 전일 종가", c.index_close], ["PDF 합계 평가액", c.pdf_value],
-                 months.flatMap(([m, exp])=> [`${m} 배당pt (${exp} 만기)`, list.reduce((a, it)=> a + (monthOf(it) === m ? pt(it) || 0 : 0), 0)]), []];
+                 ...sums.map(row=> row.flatMap(x=> [x.label, list.reduce((a, it)=> a + (x.of(it) === x.m ? pt(it) || 0 : 0), 0)])), []];
     const s = roundTab(c.name, top, cols, list);
     const col = n=> { const L = XLSX.utils.encode_col(cols.findIndex(x=> x.name === n)); return `$${L}$${top.length + 2}:$${L}$${top.length + 1 + list.length}`; };
-    months.forEach(([m], k)=> Object.assign(s[XLSX.utils.encode_cell({r:4, c:1 + 2 * k})],
-      {t:"n", s:{font:{bold:true}, numFmt:"0.0000"}, f:`SUMIF(${col("지수 월물")},"${m}",${col("지수pt")})`}));
+    sums.forEach((row, i)=> row.forEach((x, k)=> Object.assign(s[XLSX.utils.encode_cell({r:4 + i, c:1 + 2 * k})],
+      {t:"n", s:{font:{bold:true}, numFmt:"0.0000"}, f:`SUMIF(${col(x.colName)},"${x.m}",${col("지수pt")})`})));
   });
   const sheet = (name, head, rows, widths, wrap)=> {   // 목록 탭 — 머리줄 + 줄들, wrap 칸은 줄바꿈
     const s = XLSX.utils.aoa_to_sheet([head, ...rows]);
@@ -773,7 +778,7 @@ function exportXlsx(pick){
     ["칸", "뜻 — 빨간 삼각형 칸에 마우스를 올리면 근거 메모"],
     ["노란 칸", "그 회차 우리 배당을 정한 단계 칸(회사 정책 하한~상한 또는 성향)"],
     ...picks.filter(f=> f.desc).map(f=> [f.name, f.desc]),
-    ["지수 탭", "코스피200·코스닥150·KRX300 — 오늘자 ETF PDF 구성종목(평가액 큰 순)마다 회차 한 줄, 대상 회차 없는 종목은 맨 아래 빈 줄. 위 다섯 줄: ETF · PDF 기준일 · 지수 전일 종가 · PDF 합계 평가액 · 근월물/차월물 배당pt(지수pt 를 배당락일 구간으로 더함)"],
+    ["지수 탭", "코스피200·코스닥150·KRX300 — 오늘자 ETF PDF 구성종목(평가액 큰 순)마다 회차 한 줄, 대상 회차 없는 종목은 맨 아래 빈 줄. 위 줄: ETF · PDF 기준일 · 지수 전일 종가 · PDF 합계 평가액 · 근월물/차월물 배당pt(지수 월물 칸으로 지수pt 를 더함). 코스피200 탭은 한 줄 더 — 미니코스피200 근월물/차월물(같은 PDF, 매월 만기, 미니 월물 칸)"],
     ["PDF수량 · 평가액 · 비중(%)", "그 지수 ETF PDF 의 수량·평가액, 비중 = 평가액 ÷ PDF 합계 평가액"],
     ["지수pt", "지수 전일 종가 × PDF수량 × 우리 배당 ÷ PDF 합계 평가액"],
     ["붙여넣기 칸(맨 오른쪽 여섯 칸)", "MasterPiece 환경설정 (공통)가격산출 [붙여넣기] 형식: 종목코드 · 종목명 · 변동성(비움 = 그대로) · 배당금1 · 배당금2(둘 다 우리 배당) · 배당매수일. 종목마다 오늘 이후 첫 배당매수일 회차 하나, 금액 없는 회차는 비움"],
