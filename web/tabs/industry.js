@@ -20,9 +20,13 @@ function iaIndexHtml(){   // 현물 지수 — KRX 체결 중엔 KRX 지수(전�
 function iaScope(){   // 켠 시장 종목만으로 집계한 묶음 — derive/industry.py MARKETS
   return IA.scopes[["KOSPI","KOSDAQ"].filter(m=>filters[m]).join("+")] || [];
 }
+function iaHit(m){   // 위 검색칸 글자가 종목명·코드에 들어 있나
+  const q = (filters.q||"").trim();
+  return !!q && (m.name.includes(q) || m.code.includes(q));
+}
 function iaGroups(){
   const q = (filters.q||"").trim();
-  let gs = iaScope().filter(g=> !q || g.name.includes(q) || g.themes.some(t=>t.includes(q)) || g.members.some(m=>m.name.includes(q)));
+  let gs = iaScope().filter(g=> !q || g.name.includes(q) || g.themes.some(t=>t.includes(q)) || g.members.some(iaHit));
   const key = {value:g=>-g.value, up:g=>-g.rate, down:g=>g.rate}[IA_SORT];
   return gs.slice().sort((a,b)=>key(a)-key(b));
 }
@@ -36,13 +40,17 @@ function renderIndustry(){
   if(!IA_SEL || !gs.some(g=>g.name===IA_SEL)) IA_SEL = gs.length ? gs[0].name : null;
   const vmax = Math.max(1, ...iaScope().map(g=>g.value));
   const chip = (k,t)=>`<span class="chip${IA_SORT===k?" on":""}" data-sort="${k}">${t}</span>`;
-  const rows = gs.map(g=>`<div class="ia-row${g.name===IA_SEL?" sel":""}" data-g="${esc(g.name)}">
+  const rows = gs.map(g=>{
+    const hit = g.members.find(iaHit);
+    const ld = hit || g.lead;
+    return `<div class="ia-row${g.name===IA_SEL?" sel":""}" data-g="${esc(g.name)}">
       <span class="bar" style="width:${(g.value/vmax*100).toFixed(1)}%"></span>
       <span title="${esc(g.themes.join(", "))}">${esc(g.name)}</span>
       <span class="num">${won(Math.round(g.value/1e8))}억</span>
       <span class="num ${sgn(g.rate)}">${signedPct(g.rate)}</span>
       <span class="num">${g.up}/${g.n}</span>
-      <span class="ld">${esc(g.lead.name)} <span class="${sgn(g.lead.rate)}">${signedPct(g.lead.rate)}</span></span></div>`).join("");
+      <span class="ld${hit?" hit":""}">${hit?"🔍 ":""}${esc(ld.name)} <span class="${sgn(ld.rate)}">${signedPct(ld.rate)}</span></span></div>`;
+  }).join("");
   box.innerHTML = `${iaIndexHtml()}<div class="ia-wrap"><div>
       <div class="ia-sort">정렬 ${chip("value","거래대금")}${chip("up","강한 순")}${chip("down","약한 순")}</div>
       <div class="ia-row head"><span>묶음</span><span class="num">거래대금</span><span class="num">평균 등락</span><span class="num">상승</span><span class="ld">대장(거래대금 1위)</span></div>
@@ -58,7 +66,7 @@ function renderIndustryDetail(){
   box.innerHTML = `<h3>${esc(g.name)}</h3>
     <div class="ia-sub">${won(Math.round(g.value/1e8))}억 · 평균 ${signedPct(g.rate)} · 상승 ${g.up}/${g.n} · 합쳐진 테마 ${g.themes.length}개</div>
     <div class="ia-themes">${g.subs.map(s=>`<span title="${s.n}종목 · 대장 ${esc(s.lead.name)}">${esc(s.name)} <b class="${sgn(s.rate)}">${signedPct(s.rate)}</b></span>`).join("")}</div>
-    ${g.members.map(m=>`<div class="ia-m" data-code="${esc(m.code)}"><span>${esc(m.name)}</span>
+    ${[...g.members.filter(iaHit), ...g.members.filter(m=>!iaHit(m))].map(m=>`<div class="ia-m${iaHit(m)?" hit":""}" data-code="${esc(m.code)}"><span>${esc(m.name)}</span>
       <span class="num ${sgn(m.rate)}">${signedPct(m.rate)}</span><span class="num v">${won(Math.round((m.value||0)/1e8))}억</span></div>`).join("")}`;
 }
 document.getElementById("industryView").addEventListener("click", e=>{

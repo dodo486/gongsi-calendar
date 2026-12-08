@@ -19,4 +19,6 @@
 .ia-m:hover{background:var(--bg)}
 .ia-m .num{text-align:right}
 .ia-m .v{color:var(--muted)}
+.ia-m.hit{background:var(--bg);font-weight:600;box-shadow:inset 3px 0 var(--accent)}
+.ia-row .ld.hit{color:inherit;font-weight:600}
 @media (max-width:900px){ .ia-wrap{grid-template-columns:1fr} .ia-row{grid-template-columns:minmax(0,1fr) 70px 64px 46px} .ia-row .ld{display:none} }
