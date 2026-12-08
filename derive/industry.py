@@ -9,6 +9,9 @@
 4. 종목마다 잔차 상관(그 종목을 뺀 묶음 평균과)이 가장 높은 묶음 하나에만 넣는다. 3종목 미만 묶음은 버린다
 묶음 품질 기준(2026-11 측정, 앞 1년으로 묶고 뒤 1년): 묶음 안 잔차 상관 0.25 / 밖 0.00,
 한 묶음 2종목+ +5% 날 덜 오른 멤버의 다음 날 시장 대비 +0.08% (무작위 묶음 -0.04%).
+가격 상관 묶음 (corr_groups, 화면 칩으로 전환): 위 묶음에 든 종목만 놓고 테마 없이 잔차 상관 평균연결 군집, CORR_CUT 이상이면
+한 묶음(같은 종목이라 구독이 안 는다). 이름·세부 테마는 두 방식 다 _named 하나로.
+2026-12 측정(같은 잣대): 무작위 대비 다음 날 +0.096%p(z 7.5) vs 테마 묶음 +0.053%p(z 7.4). 같은 범위에서 0.3 은 +0.002%p.
 
 오늘 (data/out/industry_action.json): 묶음 종목을 시세 허브에 구독해 허브가 받을 때마다 묶음·세부 테마별
 거래대금 합, 평균 등락, 상승 비율, 대장주(거래대금 1위). 등락률은 전일 종가 대비 — 시세는 SOURCE. 거래대금은 통합(KRX+NXT) 시세.
@@ -40,6 +43,7 @@ LOOKBACK = 250      # 묶을 때 쓰는 거래일 수
 REBUILD_DAYS = 30   # 묶음 재구성 주기(일)
 PRUNE = 0.25        # 테마 정제: 나머지 평균과의 잔차 상관 하한
 MERGE = 0.6         # 테마 합치기: 테마 지수 상관 하한
+CORR_CUT = 0.2      # 가격 상관 묶음: 잔차 상관 하한
 MIN_SIZE = 3
 TREND_MINUTES = 5   # 종목 추이 간격
 TREND_END = minutes(md_feed.KRX_CLOSE) - minutes(md_feed.KRX_OPEN)   # 추이 그래프 끝(개장부터 분)
@@ -48,6 +52,7 @@ LIVE_SECONDS = 10    # 시세 허브에 바라는 신선도 — 등락률(KRX·N
 VALUE_SECONDS = 20   # 거래대금(통합)
 SOURCE = {md_feed.REGULAR: md_feed.KRX_STOCK, md_feed.AUCTION: md_feed.KRX_STOCK}   # 시간대: 등락률을 재는 시세 — KRX 가 체결하는 동안만 KRX, 그 밖엔 NXT
 MARKETS = ("KOSPI", "KOSDAQ")   # 화면 시장 필터 — 켠 시장 조합마다 그 종목만으로 집계
+WAYS = {"theme": "groups", "corr": "corr_groups"}   # 화면 묶는 방식 칩: 묶음 파일 칸
 
 
 def _residual(R):
@@ -63,14 +68,57 @@ def snapshot_themes(themes):
         save_json(path, themes)
 
 
+def _cluster(C, cut):
+    """상관 행렬 → 평균연결 군집, 상관 cut 이상끼리 [[칸 이름]]"""
+    d = np.clip(1 - C.fillna(0).values, 0, None)
+    np.fill_diagonal(d, 0)
+    lab = fcluster(linkage(squareform(d, checks=False), "average"), t=1 - cut, criterion="distance")
+    out = {}
+    for n, l in zip(C.columns, lab):
+        out.setdefault(l, []).append(n)
+    return list(out.values())
+
+
+def _by_theme(resid, pruned):
+    """테마 묶음 — 정제 테마 지수끼리 상관 MERGE 이상이면 합치고, 종목은 (그 종목을 뺀) 묶음 평균과 상관이 가장 높은 하나에"""
+    cand = [sorted({c for n in ns for c in pruned[n]})
+            for ns in _cluster(pd.DataFrame({n: resid[m].mean(axis=1) for n, m in pruned.items()}).corr(), MERGE)]
+    owner = {}
+    for k, mem in enumerate(cand):
+        total, count = resid[mem].sum(axis=1), resid[mem].notna().sum(axis=1)
+        for c in mem:
+            cr = resid[c].corr((total - resid[c].fillna(0)) / (count - resid[c].notna()), min_periods=60)
+            if c not in owner or cr > owner[c][1]:
+                owner[c] = (k, cr)
+    out = {}
+    for c, (k, _) in owner.items():
+        out.setdefault(k, []).append(c)
+    return list(out.values())
+
+
+def _by_corr(resid, codes):
+    """가격 상관 묶음 — 테마 없이 종목끼리 잔차 상관 CORR_CUT 이상"""
+    return _cluster(resid[codes].corr(min_periods=60), CORR_CUT)
+
+
+def _named(mem, pruned, lead):
+    """종목 묶음 → 화면 묶음: 겹치는 정제 테마(2종목+, 많이 겹치는 순)가 세부 테마, 이름 = 첫 테마 · 대표 종목(lead, 기간 평균 거래대금 1위)"""
+    ms = set(mem)
+    subs = sorted(({"name": n, "codes": [c for c in cs if c in ms]} for n, cs in pruned.items()), key=lambda s: -len(s["codes"]))
+    subs = [s for s in subs if len(s["codes"]) >= 2]
+    label = [re.sub(r"\(.*?\)", "", s["name"]).strip() for s in subs[:1]] + [lead]
+    return {"name": " · ".join(label), "themes": [s["name"] for s in subs], "subs": subs, "codes": sorted(mem)}
+
+
 def build_groups():
     themes = md_feed.themes()
     if not themes:
         return None
-    codes = [r["code"] for r in md_feed.market_snapshot() if r.get("kind") == "stock" and r["code"].isdigit()]
+    stock_names = {r["code"]: r["name"] for r in md_feed.market_snapshot() if r.get("kind") == "stock" and r["code"].isdigit()}
     start = ymd(days_ago(int(LOOKBACK * 1.5)))
-    rows = md_feed.closes_values(codes, start)
+    rows = md_feed.closes_values(list(stock_names), start)
     close = pd.DataFrame({c: {d: px for d, px, _ in r} for c, r in rows.items() if r}).sort_index()
+    value = pd.DataFrame({c: {d: v for d, _, v in r} for c, r in rows.items() if r}).sort_index().tail(LOOKBACK).mean()
     R = (close.pct_change(fill_method=None) * 100).iloc[1:].tail(LOOKBACK)
     resid = _residual(R)
     live = set(R.columns[R.notna().sum() >= 60])
@@ -84,44 +132,13 @@ def build_groups():
         keep = [c for c in mem if sub[c].corr(sub.drop(columns=c).mean(axis=1), min_periods=60) >= PRUNE]
         if len(keep) >= MIN_SIZE:
             pruned[t["name"]] = keep
-    names = list(pruned)
-    tidx = pd.DataFrame({n: resid[pruned[n]].mean(axis=1) for n in names})
-    d = np.clip(1 - tidx.corr().fillna(0).values, 0, 2)
-    np.fill_diagonal(d, 0)
-    lab = fcluster(linkage(squareform(d, checks=False), "average"), t=1 - MERGE, criterion="distance")
-    clusters = {}
-    for n, l in zip(names, lab):
-        clusters.setdefault(l, []).append(n)
-
-    cand = {}
-    for ns in clusters.values():
-        ns.sort(key=lambda n: -len(pruned[n]))
-        cand[ns[0]] = (ns, sorted({c for n in ns for c in pruned[n]}))
-    owner = {}
-    for k, (_, mem) in cand.items():
-        total, count = resid[mem].sum(axis=1), resid[mem].notna().sum(axis=1)
-        for c in mem:
-            cr = resid[c].corr((total - resid[c].fillna(0)) / (count - resid[c].notna()), min_periods=60)
-            if c not in owner or cr > owner[c][1]:
-                owner[c] = (k, cr)
-    members = {}
-    for c, (k, _) in owner.items():
-        members.setdefault(k, []).append(c)
-
-    groups = []
-    for k, (ns, _) in cand.items():
-        mem = members.get(k, [])
-        if len(mem) < MIN_SIZE:
-            continue
-        ms = set(mem)
-        subs = [{"name": n, "codes": [c for c in pruned[n] if c in ms]} for n in ns]
-        label = list(dict.fromkeys(re.sub(r"\(.*?\)", "", n).strip() for n in ns))[:2]
-        groups.append({"name": " · ".join(label), "themes": ns,
-                       "subs": [s for s in subs if len(s["codes"]) >= 2], "codes": sorted(mem)})
+    named = lambda found: [_named(m, pruned, stock_names[max(m, key=value.get)]) for m in found if len(m) >= MIN_SIZE]
+    groups = named(_by_theme(resid, pruned))
+    corr_groups = named(_by_corr(resid, sorted({c for g in groups for c in g["codes"]})))
     payload = {"generated_at": stamp(),
                "window": [str(R.index[0]), str(R.index[-1])],
-               "params": {"lookback": LOOKBACK, "prune": PRUNE, "merge": MERGE},
-               "theme_count": len(themes), "pruned_count": len(pruned), "groups": groups}
+               "params": {"lookback": LOOKBACK, "prune": PRUNE, "merge": MERGE, "corr_cut": CORR_CUT},
+               "theme_count": len(themes), "pruned_count": len(pruned), "groups": groups, "corr_groups": corr_groups}
     save_json(GROUPS_PATH, payload)
     return payload
 
@@ -156,7 +173,7 @@ def subscribe():
         g = build_groups() or g
     if not g:
         return {}
-    codes = sorted({c for grp in g["groups"] for c in grp["codes"]})
+    codes = sorted({c for key in WAYS.values() for grp in g[key] for c in grp["codes"]})
     names = {r["code"]: {"code": r["code"], "name": r["name"], "market": r.get("market", ""), "mktcap": r.get("mktcap")}
              for r in md_feed.market_snapshot() if r["code"] in set(codes)}
     _now.update(groups=g, names=names, day=datetime.date.today())
@@ -185,8 +202,9 @@ def build_action(phase):
     un = md_feed.latest(md_feed.UN_STOCK)
     snap = {c: {**names[c], "rate": pct(q["price"], q.get("prev_close")), "value": un.get(c, {}).get("value")}
             for c, q in md_feed.latest(feed).items() if c in names and q.get("price")}
-    scopes = {"+".join(ms): _action(g["groups"], {c: s for c, s in snap.items() if s["market"] in ms})
-              for n in range(1, len(MARKETS) + 1) for ms in combinations(MARKETS, n)}
+    scopes = {way: {"+".join(ms): _action(g[key], {c: s for c, s in snap.items() if s["market"] in ms})
+                    for n in range(1, len(MARKETS) + 1) for ms in combinations(MARKETS, n)}
+              for way, key in WAYS.items()}
     payload = {"generated_at": stamp(), "source": f"{phase or '장 밖'} · {feed}",
                "groups_built_at": g["generated_at"], "window": g["window"], "scopes": scopes}
     save_json(INDUSTRY_ACTION_PATH, payload)
@@ -271,11 +289,11 @@ def daily_upkeep():
 if __name__ == "__main__":
     if sys.argv[1:] == ["rebuild"]:
         g = build_groups()
-        print(f"{g['generated_at']} 테마 {g['theme_count']} → 정제 {g['pruned_count']} → 묶음 {len(g['groups'])} "
+        print(f"{g['generated_at']} 테마 {g['theme_count']} → 정제 {g['pruned_count']} → 묶음 {len(g['groups'])} · 가격 상관 {len(g['corr_groups'])} "
               f"(일봉 {g['window'][0]}~{g['window'][1]})")
     md_feed.get("인더스트리(1회)", subscribe())
     p = build_action(md_feed.phase_of(datetime.datetime.now()))
-    gs = p["scopes"]["+".join(MARKETS)]
+    gs = p["scopes"]["theme"]["+".join(MARKETS)]
     print(f"{p['generated_at']} 묶음 {len(gs)}개 (묶은 날 {p['groups_built_at']})")
     for a in gs[:10]:
         print(f"  {a['name']:<20} {a['value'] / 1e8:>9,.0f}억 {a['rate']:+.2f}% 상승 {a['up']}/{a['n']} 대장 {a['lead']['name']}")

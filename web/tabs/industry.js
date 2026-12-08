@@ -2,7 +2,7 @@
 tab("industry", {label: "🏭 인더스트리 액션", css: true, files: ["industry_action.json", "industry_trend.json", "indexbasis.json"],
                  load: () => loadIndustry(), render: () => renderIndustry()});
 
-let IA = null, IA_IX = null, IA_TR = null, IA_SORT = "value", IA_SEL = null, IA_MSORT = "value";   // data/out/industry_action.json, indexbasis.json(derive/indexbasis.py)
+let IA = null, IA_IX = null, IA_TR = null, IA_SORT = "value", IA_SEL = null, IA_MSORT = "value", IA_WAY = "theme";   // data/out/industry_action.json, indexbasis.json(derive/indexbasis.py)
 async function loadIndustry(){
   try{ IA = await (await fetch("data/out/industry_action.json?_="+Date.now())).json(); }catch(_){ IA = null; }
   try{ IA_TR = await (await fetch("data/out/industry_trend.json?_="+Date.now())).json(); }catch(_){ IA_TR = null; }
@@ -18,8 +18,8 @@ function iaIndexHtml(){   // 현물 지수 — KRX 체결 중엔 KRX 지수(전�
       <small>${esc(ix.spot_kind)}${est ? ` · KRX ${ix.base} 대비 · 추정분 ${ix.est_points}pt` : ""}</small></span>`;
   }).join("")}<small>${esc(IA_IX.generated_at.slice(11))}</small></div>`;
 }
-function iaScope(){   // 켠 시장 종목만으로 집계한 묶음 — derive/industry.py MARKETS
-  return IA.scopes[["KOSPI","KOSDAQ"].filter(m=>filters[m]).join("+")] || [];
+function iaScope(){   // 고른 묶는 방식·켠 시장 종목만으로 집계한 묶음 — derive/industry.py WAYS·MARKETS
+  return IA.scopes[IA_WAY][["KOSPI","KOSDAQ"].filter(m=>filters[m]).join("+")] || [];
 }
 function iaHit(m){   // 위 검색칸 글자가 종목명·코드에 들어 있나
   const q = (filters.q||"").trim();
@@ -41,6 +41,7 @@ function renderIndustry(){
   if(!IA_SEL || !gs.some(g=>g.name===IA_SEL)) IA_SEL = gs.length ? gs[0].name : null;
   const vmax = Math.max(1, ...iaScope().map(g=>g.value));
   const chip = (k,t)=>`<span class="chip${IA_SORT===k?" on":""}" data-sort="${k}">${t}</span>`;
+  const way = (k,t)=>`<span class="chip${IA_WAY===k?" on":""}" data-way="${k}">${t}</span>`;
   const rows = gs.map(g=>{
     const hit = g.members.find(iaHit);
     const ld = hit || g.lead;
@@ -53,7 +54,7 @@ function renderIndustry(){
       <span class="ld${hit?" hit":""}">${hit?"🔍 ":""}${esc(ld.name)} <span class="${sgn(ld.rate)}">${signedPct(ld.rate)}</span></span></div>`;
   }).join("");
   box.innerHTML = `${iaIndexHtml()}<div class="ia-wrap"><div>
-      <div class="ia-sort">정렬 ${chip("value","거래대금")}${chip("up","강한 순")}${chip("down","약한 순")}</div>
+      <div class="ia-sort">묶기 ${way("theme","네이버 테마")}${way("corr","가격 상관")} · 정렬 ${chip("value","거래대금")}${chip("up","강한 순")}${chip("down","약한 순")}</div>
       <div class="ia-row head"><span>묶음</span><span class="num">거래대금</span><span class="num">평균 등락</span><span class="num">상승</span><span class="ld">대장(거래대금 1위)</span></div>
       ${rows || `<div class="empty">조건에 맞는 묶음이 없습니다.</div>`}</div>
     <div class="ia-detail" id="iaDetail"></div></div>`;
@@ -86,6 +87,8 @@ function renderIndustryDetail(){
 document.getElementById("industryView").addEventListener("click", e=>{
   const s = e.target.closest("[data-sort]");
   if(s){ IA_SORT = s.dataset.sort; IA_SEL = null; renderIndustry(); return; }
+  const w = e.target.closest("[data-way]");
+  if(w){ IA_WAY = w.dataset.way; IA_SEL = null; renderIndustry(); return; }
   const ms = e.target.closest("[data-msort]");
   if(ms){ IA_MSORT = ms.dataset.msort; renderIndustryDetail(); return; }
   const m = e.target.closest(".ia-m[data-code]");
