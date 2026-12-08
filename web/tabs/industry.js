@@ -1,10 +1,11 @@
-// 🏭 인더스트리 액션 탭 — data/out/industry_action.json (derive/industry.py)
-tab("industry", {label: "🏭 인더스트리 액션", css: true, files: ["industry_action.json", "indexbasis.json"],
+// 🏭 인더스트리 액션 탭 — data/out/industry_action.json, industry_trend.json (derive/industry.py)
+tab("industry", {label: "🏭 인더스트리 액션", css: true, files: ["industry_action.json", "industry_trend.json", "indexbasis.json"],
                  load: () => loadIndustry(), render: () => renderIndustry()});
 
-let IA = null, IA_IX = null, IA_SORT = "value", IA_SEL = null;   // data/out/industry_action.json, indexbasis.json(derive/indexbasis.py)
+let IA = null, IA_IX = null, IA_TR = null, IA_SORT = "value", IA_SEL = null, IA_MSORT = "value";   // data/out/industry_action.json, indexbasis.json(derive/indexbasis.py)
 async function loadIndustry(){
   try{ IA = await (await fetch("data/out/industry_action.json?_="+Date.now())).json(); }catch(_){ IA = null; }
+  try{ IA_TR = await (await fetch("data/out/industry_trend.json?_="+Date.now())).json(); }catch(_){ IA_TR = null; }
   try{ IA_IX = await (await fetch("data/out/indexbasis.json?_="+Date.now())).json(); }catch(_){ IA_IX = null; }
   renderIndustry();
 }
@@ -58,6 +59,18 @@ function renderIndustry(){
     <div class="ia-detail" id="iaDetail"></div></div>`;
   renderIndustryDetail();
 }
+function iaSpark(m, W=110, H=22){   // 오늘 등락률 추이 — 점선 전일 종가(0%) · 점 지금
+  const tr = IA_TR && IA_TR.date === IA.generated_at.slice(0,10) && IA_TR.trend[m.code];
+  if(!tr) return "";
+  const END = IA_TR.end_min, t = IA.generated_at.slice(11), now = Math.min(END, +t.slice(0,2)*60 + +t.slice(3,5) - 540);
+  const pts = Object.entries(tr).map(([k,v])=>[+k, v]).sort((a,b)=>a[0]-b[0]);
+  const ys = pts.map(p=>p[1]).concat(0, m.rate ?? []);
+  const lo = Math.min(...ys), hi = Math.max(...ys), Y = v => (H-2 - (v-lo)/((hi-lo)||1)*(H-4)).toFixed(1), X = x => (x/END*W).toFixed(1);
+  const dot = m.rate==null || now < 0 ? "" : `<circle cx="${X(now)}" cy="${Y(m.rate)}" r="2.2" class="${sgn(m.rate)}" fill="currentColor"/>`;
+  return `<svg width="${W}" height="${H}"><title>${signedPct(lo)} ~ ${signedPct(hi)}</title>
+    <line x1="0" x2="${W}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--muted)" stroke-dasharray="2 2"/>
+    <polyline points="${pts.map(p=>X(p[0])+","+Y(p[1])).join(" ")}" fill="none" stroke="var(--text)" stroke-width="1"/>${dot}</svg>`;
+}
 function renderIndustryDetail(){
   const box = document.getElementById("iaDetail");
   const g = IA && iaScope().find(x=>x.name===IA_SEL);
@@ -66,13 +79,16 @@ function renderIndustryDetail(){
   box.innerHTML = `<h3>${esc(g.name)}</h3>
     <div class="ia-sub">${won(Math.round(g.value/1e8))}억 · 평균 ${signedPct(g.rate)} · 상승 ${g.up}/${g.n} · 합쳐진 테마 ${g.themes.length}개</div>
     <div class="ia-themes">${g.subs.map(s=>`<span title="${s.n}종목 · 대장 ${esc(s.lead.name)}">${esc(s.name)} <b class="${sgn(s.rate)}">${signedPct(s.rate)}</b></span>`).join("")}</div>
-    ${[...g.members.filter(iaHit), ...g.members.filter(m=>!iaHit(m))].map(m=>`<div class="ia-m${iaHit(m)?" hit":""}" data-code="${esc(m.code)}"><span>${esc(m.name)}</span>
-      <span class="num ${sgn(m.rate)}">${signedPct(m.rate)}</span><span class="num v">${won(Math.round((m.value||0)/1e8))}억</span></div>`).join("")}`;
+    <div class="ia-m head"><span>종목</span><span>오늘 추이</span><span class="num">등락</span>${["value","mktcap"].map(k=>`<span class="num sort${IA_MSORT===k?" on":""}" data-msort="${k}">${{value:"거래대금",mktcap:"시총"}[k]}${IA_MSORT===k?" ▼":""}</span>`).join("")}</div>
+    ${g.members.slice().sort((a,b)=>iaHit(b)-iaHit(a) || (b[IA_MSORT]||0)-(a[IA_MSORT]||0)).map(m=>`<div class="ia-m${iaHit(m)?" hit":""}" data-code="${esc(m.code)}"><span><span class="badge ${esc(m.market)}">${esc(m.market)}</span>${esc(m.name)}</span>
+      <span class="tr">${iaSpark(m)}</span><span class="num ${sgn(m.rate)}">${signedPct(m.rate)}</span><span class="num v">${won(Math.round((m.value||0)/1e8))}억</span><span class="num v">${m.mktcap==null ? "—" : won(Math.round(m.mktcap/1e8))+"억"}</span></div>`).join("")}`;
 }
 document.getElementById("industryView").addEventListener("click", e=>{
   const s = e.target.closest("[data-sort]");
   if(s){ IA_SORT = s.dataset.sort; IA_SEL = null; renderIndustry(); return; }
-  const m = e.target.closest(".ia-m");
+  const ms = e.target.closest("[data-msort]");
+  if(ms){ IA_MSORT = ms.dataset.msort; renderIndustryDetail(); return; }
+  const m = e.target.closest(".ia-m[data-code]");
   if(m){ openChart(m.dataset.code); return; }
   const r = e.target.closest(".ia-row[data-g]");
   if(r){ IA_SEL = r.dataset.g; document.querySelectorAll(".ia-row.sel").forEach(x=>x.classList.remove("sel")); r.classList.add("sel"); renderIndustryDetail(); }

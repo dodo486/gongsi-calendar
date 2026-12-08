@@ -12,6 +12,7 @@
 
 오늘 (data/out/industry_action.json): 묶음 종목을 시세 허브에 구독해 허브가 받을 때마다 묶음·세부 테마별
 거래대금 합, 평균 등락, 상승 비율, 대장주(거래대금 1위). 등락률은 전일 종가 대비 — 시세는 SOURCE. 거래대금은 통합(KRX+NXT) 시세.
+종목 추이 (data/out/industry_trend.json): KRX 정규장 동안 TREND_MINUTES 칸마다 그 칸 마지막 등락률. 받은 것만 적는다(꺼져 있던 시간은 빈칸).
 시장 조합(MARKETS)마다 그 시장 종목만 남기고 집계한다(scopes) — 묶음 자체는 시장과 무관.
 네이버 소속표 원본은 날마다 data/cache/theme_snapshots/YYYYMMDD.json 으로 남긴다(사후 편입 없는 재검증용).
 
@@ -25,11 +26,12 @@ import pandas as pd
 from scipy.cluster.hierarchy import linkage, fcluster
 from scipy.spatial.distance import squareform
 from core import market as md_feed, ops
-from core.krx_cal import ymd, days_ago
+from core.krx_cal import ymd, iso, days_ago, minutes
 from core.fmt import pct
 from core.paths import save_json, load_json, stamp, CACHE_DIR, OUT_DIR
 
 INDUSTRY_ACTION_PATH = os.path.join(OUT_DIR, "industry_action.json")   # 화면 web/tabs/industry.js
+TREND_PATH = os.path.join(OUT_DIR, "industry_trend.json")
 GROUPS_PATH = os.path.join(CACHE_DIR, "industry_groups.json")
 SNAP_DIR = os.path.join(CACHE_DIR, "theme_snapshots")
 
@@ -38,6 +40,8 @@ REBUILD_DAYS = 30   # 묶음 재구성 주기(일)
 PRUNE = 0.25        # 테마 정제: 나머지 평균과의 잔차 상관 하한
 MERGE = 0.6         # 테마 합치기: 테마 지수 상관 하한
 MIN_SIZE = 3
+TREND_MINUTES = 5   # 종목 추이 간격
+TREND_END = minutes(md_feed.KRX_CLOSE) - minutes(md_feed.KRX_OPEN)   # 추이 그래프 끝(개장부터 분)
 UPKEEP_SECONDS = 60  # 하루 한 번 일(구독·소속표)을 챙기는 주기
 LIVE_SECONDS = 10    # 시세 허브에 바라는 신선도 — 등락률(KRX·NXT)
 VALUE_SECONDS = 20   # 거래대금(통합)
@@ -140,7 +144,7 @@ def _agg(codes, snap):
             "lead": {"code": lead["code"], "name": lead["name"], "rate": lead.get("rate"), "value": lead.get("value")}}
 
 
-_now = {"groups": None, "names": {}, "day": None}   # 구독한 묶음, 종목 이름·시장, 구독한 날
+_now = {"groups": None, "names": {}, "day": None, "trend": None}   # 구독한 묶음, 종목 이름·시장, 구독한 날, 오늘 추이
 
 
 def subscribe():
@@ -151,7 +155,7 @@ def subscribe():
     if not g:
         return {}
     codes = sorted({c for grp in g["groups"] for c in grp["codes"]})
-    names = {r["code"]: {"code": r["code"], "name": r["name"], "market": r.get("market", "")}
+    names = {r["code"]: {"code": r["code"], "name": r["name"], "market": r.get("market", ""), "mktcap": r.get("mktcap")}
              for r in md_feed.market_snapshot() if r["code"] in set(codes)}
     _now.update(groups=g, names=names, day=datetime.date.today())
     feeds = {md_feed.KRX_STOCK: (codes, LIVE_SECONDS), md_feed.NXT_STOCK: (codes, LIVE_SECONDS), md_feed.UN_STOCK: (codes, VALUE_SECONDS)}
@@ -184,7 +188,27 @@ def build_action(phase):
     payload = {"generated_at": stamp(), "source": f"{phase or '장 밖'} · {feed}",
                "groups_built_at": g["generated_at"], "window": g["window"], "scopes": scopes}
     save_json(INDUSTRY_ACTION_PATH, payload)
+    _record_trend(snap)
     return payload
+
+
+def _record_trend(snap):
+    now = datetime.datetime.now()
+    m = minutes(now.strftime("%H%M")) - minutes(md_feed.KRX_OPEN)
+    if not 0 <= m <= TREND_END:
+        return
+    t = _now["trend"]
+    if not t or t["date"] != iso(now.date()):
+        t = load_json(TREND_PATH, {})
+        if t.get("date") != iso(now.date()):
+            t = {"date": iso(now.date()), "end_min": TREND_END, "trend": {}}
+        _now["trend"] = t
+    k = str(m // TREND_MINUTES * TREND_MINUTES)
+    for c, s in snap.items():
+        t["trend"].setdefault(c, {})[k] = s["rate"]
+    if _now.get("trend_key") != k:
+        _now["trend_key"] = k
+        save_json(TREND_PATH, t)
 
 
 def start():
