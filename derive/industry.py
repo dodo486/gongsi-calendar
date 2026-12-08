@@ -12,21 +12,22 @@
 
 오늘 (data/out/industry_action.json): 묶음 종목을 시세 허브에 구독해 허브가 받을 때마다 묶음·세부 테마별
 거래대금 합, 평균 등락, 상승 비율, 대장주(거래대금 1위). 등락률은 전일 종가 대비 — 시세는 SOURCE. 거래대금은 통합(KRX+NXT) 시세.
-종목 추이 (data/out/industry_trend.json): KRX 정규장 동안 TREND_MINUTES 칸마다 그 칸 마지막 등락률. 받은 것만 적는다(꺼져 있던 시간은 빈칸).
+종목 추이 (data/out/industry_trend.json): KRX 정규장 동안 TREND_MINUTES 칸마다 그 칸 마지막 등락률. 켜져 있는 동안은 허브 시세로 적고,
+켜기 전 빈 칸은 하루 한 번 KIS 1분봉 종가로 채운다(비어 있는 첫 칸부터 지금까지 — KIS 분봉은 지금부터 과거로만 받아진다).
 시장 조합(MARKETS)마다 그 시장 종목만 남기고 집계한다(scopes) — 묶음 자체는 시장과 무관.
 네이버 소속표 원본은 날마다 data/cache/theme_snapshots/YYYYMMDD.json 으로 남긴다(사후 편입 없는 재검증용).
 
   python -m derive.industry          # 오늘 집계 1회 (묶음 파일이 없거나 오래됐으면 먼저 다시 묶음)
   python -m derive.industry rebuild  # 묶음 강제 재구성
 """
-import os, re, sys, datetime
+import os, re, sys, datetime, threading
 from itertools import combinations
 import numpy as np
 import pandas as pd
 from scipy.cluster.hierarchy import linkage, fcluster
 from scipy.spatial.distance import squareform
 from core import market as md_feed, ops
-from core.krx_cal import ymd, iso, days_ago, minutes
+from core.krx_cal import ymd, iso, days_ago, minutes, kst
 from core.fmt import pct
 from core.paths import save_json, load_json, stamp, CACHE_DIR, OUT_DIR
 
@@ -144,7 +145,8 @@ def _agg(codes, snap):
             "lead": {"code": lead["code"], "name": lead["name"], "rate": lead.get("rate"), "value": lead.get("value")}}
 
 
-_now = {"groups": None, "names": {}, "day": None, "trend": None}   # 구독한 묶음, 종목 이름·시장, 구독한 날, 오늘 추이
+_now = {"groups": None, "names": {}, "day": None, "trend": None, "filled": None}   # 구독한 묶음, 종목 이름·시장, 구독한 날, 오늘 추이, 빈 칸 채운 날
+_trend_lock = threading.Lock()   # 추이는 허브 구독(실시간)과 하루 일(빈 칸 채우기) 두 스레드가 쓴다
 
 
 def subscribe():
@@ -192,23 +194,64 @@ def build_action(phase):
     return payload
 
 
-def _record_trend(snap):
-    now = datetime.datetime.now()
-    m = minutes(now.strftime("%H%M")) - minutes(md_feed.KRX_OPEN)
-    if not 0 <= m <= TREND_END:
-        return
-    t = _now["trend"]
-    if not t or t["date"] != iso(now.date()):
+def _bucket(hhmm):
+    """HHMM → 추이 칸(개장부터 분, 문자열). 정규장 밖이면 None"""
+    m = minutes(hhmm) - minutes(md_feed.KRX_OPEN)
+    return str(m // TREND_MINUTES * TREND_MINUTES) if 0 <= m <= TREND_END else None
+
+
+def _trend():
+    today = iso(datetime.date.today())
+    if not _now["trend"] or _now["trend"]["date"] != today:
         t = load_json(TREND_PATH, {})
-        if t.get("date") != iso(now.date()):
-            t = {"date": iso(now.date()), "end_min": TREND_END, "trend": {}}
-        _now["trend"] = t
-    k = str(m // TREND_MINUTES * TREND_MINUTES)
-    for c, s in snap.items():
-        t["trend"].setdefault(c, {})[k] = s["rate"]
-    if _now.get("trend_key") != k:
-        _now["trend_key"] = k
+        _now["trend"] = t if t.get("date") == today else {"date": today, "end_min": TREND_END, "trend": {}}
+    return _now["trend"]
+
+
+def _record_trend(snap):
+    k = _bucket(datetime.datetime.now().strftime("%H%M"))
+    if k is None:
+        return
+    with _trend_lock:
+        t = _trend()
+        for c, s in snap.items():
+            t["trend"].setdefault(c, {})[k] = s["rate"]
+        if _now.get("trend_key") != k:
+            _now["trend_key"] = k
+            save_json(TREND_PATH, t)
+
+
+def fill_trend():
+    """켜기 전 빈 칸을 KIS 1분봉 종가로 채운다 — 이미 적힌 칸은 그대로. 채울 게 없거나 다 채웠으면 True,
+    아직 못 하면(개장 전·허브에 전일 종가가 아직 없음) False."""
+    now = datetime.datetime.now()
+    last = min(minutes(now.strftime("%H%M")) - minutes(md_feed.KRX_OPEN), TREND_END)
+    if last < 0:
+        return False
+    with _trend_lock:
+        have = {k for v in _trend()["trend"].values() for k in v}
+    first = next((m for m in range(0, last + 1, TREND_MINUTES) if str(m) not in have), None)
+    if first is None:
+        return True
+    prev = {c: q["prev_close"] for f in (md_feed.NXT_STOCK, md_feed.KRX_STOCK)
+            for c, q in md_feed.latest(f).items() if c in _now["names"] and q.get("prev_close")}
+    if not prev:
+        return False
+    since = (datetime.datetime.strptime(md_feed.KRX_OPEN, "%H%M") + datetime.timedelta(minutes=first)).strftime("%H%M")
+    got = {}
+    for c, bars in md_feed.minute_bars_since(sorted(prev), since).items():
+        for b in bars:
+            k = _bucket(f"{kst(b['dt']):%H%M}")
+            if k is not None and b["close"]:
+                got.setdefault(c, {})[k] = pct(b["close"], prev[c])
+    with _trend_lock:
+        t = _trend()
+        for c, ks in got.items():
+            row = t["trend"].setdefault(c, {})
+            for k, v in ks.items():
+                row.setdefault(k, v)
         save_json(TREND_PATH, t)
+    return True
 
 
 def start():
@@ -217,9 +260,11 @@ def start():
 
 
 def daily_upkeep():
-    """하루 한 번: 시세 허브 구독(묶음이 오래됐으면 다시 묶고), 소속표 스냅샷."""
+    """하루 한 번: 시세 허브 구독(묶음이 오래됐으면 다시 묶고), 추이 빈 칸 채우기, 소속표 스냅샷."""
     if _now["day"] != datetime.date.today():
         subscribe()
+    if _now["filled"] != datetime.date.today() and fill_trend():
+        _now["filled"] = datetime.date.today()
     snapshot_themes(md_feed.themes())
 
 
